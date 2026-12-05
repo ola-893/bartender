@@ -1,0 +1,7 @@
+target/
+platforms/*/build/
+platforms/web/pkg/
+*.signed.json
+gnoland-data/
+
+.local-wallet/

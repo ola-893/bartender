@@ -1,0 +1,7 @@
+targets = ["web"]
+
+[app]
+name = "bartender"
+app_id = "app.bartender.local"
+version = "0.1.0"
+build = 1

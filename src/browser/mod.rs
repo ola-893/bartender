@@ -1,0 +1,419 @@
+mod screen;
+mod wallet;
+
+use fission::i18n::{Locale, TranslationBundle};
+use fission::prelude::*;
+use fission::theme::DesignMode;
+use gloo_net::http::Request;
+use serde::{de::DeserializeOwned, Serialize};
+use std::collections::HashMap;
+
+use crate::intent::{
+    ConfirmRequest, InterpretRequest, Market, QuoteRequest, Receipt, Review, Terms,
+};
+use crate::workflow::Stage;
+use screen::BartenderScreen;
+use wallet::Account;
+
+include!(concat!(env!("OUT_DIR"), "/design.rs"));
+
+#[derive(Debug, Default)]
+pub struct AppState {
+    market: Option<Market>,
+    account: Option<Account>,
+    cli_address: String,
+    cli_mode: bool,
+    exported: bool,
+    text: String,
+    stage: Stage,
+    error: Option<String>,
+    connecting: bool,
+    checking: bool,
+}
+
+impl GlobalState for AppState {}
+
+macro_rules! job {
+    ($job:ident, $ref:ident, $req:ty, $ok:ty) => {
+        struct $job;
+        impl fission::core::JobSpec for $job {
+            type Request = $req;
+            type Ok = $ok;
+            type Err = String;
+            const NAME: &'static str = stringify!($job);
+        }
+        const $ref: fission::core::JobRef<$job> = fission::core::JobRef::new(stringify!($job));
+    };
+}
+
+job!(LoadMarket, MARKET, (), Market);
+job!(ConnectWallet, WALLET, (), Account);
+job!(InterpretDraft, INTERPRET, InterpretRequest, QuoteRequest);
+job!(QuoteSwap, QUOTE, QuoteRequest, Review);
+job!(RequestSignature, SIGN, Terms, Option<String>);
+job!(ReadConfirmation, CONFIRM, ConfirmRequest, Option<Receipt>);
+job!(ExportTransaction, EXPORT, Review, ());
+
+#[fission_reducer(Started)]
+fn started(_: &mut AppState, ctx: &mut ReducerContext<AppState>) {
+    ctx.effects
+        .app(MARKET, ())
+        .on_ok(MarketLoaded.into())
+        .on_err(MarketFailed.into());
+}
+
+#[fission_reducer(MarketLoaded)]
+fn market_loaded(state: &mut AppState, ctx: &mut ReducerContext<AppState>) {
+    state.market = ctx.input.job_ok(MARKET);
+}
+
+#[fission_reducer(MarketFailed)]
+fn market_failed(state: &mut AppState, ctx: &mut ReducerContext<AppState>) {
+    state.error = ctx.input.job_err(MARKET);
+}
+
+#[fission_reducer(Connect)]
+fn connect(state: &mut AppState, ctx: &mut ReducerContext<AppState>) {
+    if state.connecting || !matches!(state.stage, Stage::Draft) {
+        return;
+    }
+    state.connecting = true;
+    state.error = None;
+    ctx.effects
+        .app(WALLET, ())
+        .on_ok(WalletConnected.into())
+        .on_err(WalletFailed.into());
+}
+
+#[fission_reducer(SelectCli)]
+fn select_cli(state: &mut AppState) {
+    if matches!(state.stage, Stage::Draft) && !state.connecting {
+        state.account = None;
+        state.cli_mode = !state.cli_mode;
+        state.error = None;
+    }
+}
+
+#[fission_reducer(EditSigner)]
+fn edit_signer(state: &mut AppState, ctx: &mut ReducerContext<AppState>) {
+    if matches!(state.stage, Stage::Draft) && state.cli_mode {
+        if let Some(change) = ctx.input.text_change() {
+            state.cli_address = change.new_text.clone();
+        }
+    }
+}
+
+#[fission_reducer(WalletConnected)]
+fn wallet_connected(state: &mut AppState, ctx: &mut ReducerContext<AppState>) {
+    state.connecting = false;
+    let Some(account) = ctx.input.job_ok(WALLET) else {
+        return;
+    };
+    if let Some(market) = &state.market {
+        if account.chain != market.chain {
+            state.account = None;
+            state.error = Some(format!(
+                "Switch Adena to {}, then connect again.",
+                market.chain
+            ));
+            return;
+        }
+    }
+    state.account = Some(account);
+}
+
+#[fission_reducer(WalletFailed)]
+fn wallet_failed(state: &mut AppState, ctx: &mut ReducerContext<AppState>) {
+    state.connecting = false;
+    state.error = ctx.input.job_err(WALLET);
+}
+
+// Adapted from Worka's UpdateHomePrompt reducer (see NOTICE).
+#[fission_reducer(EditIntent)]
+fn edit_intent(state: &mut AppState, ctx: &mut ReducerContext<AppState>) {
+    if matches!(state.stage, Stage::Draft) {
+        if let Some(change) = ctx.input.text_change() {
+            state.text = change.new_text.clone();
+        }
+    }
+}
+
+#[fission_reducer(Prepare)]
+fn prepare(state: &mut AppState, ctx: &mut ReducerContext<AppState>) {
+    let Some(market) = &state.market else { return };
+    if !matches!(state.stage, Stage::Draft) || state.text.trim().is_empty() {
+        return;
+    }
+    let signer = if state.cli_mode {
+        let signer = state.cli_address.trim();
+        if !crate::intent::valid_address(signer) {
+            state.error = Some("Enter the public g1 address of your gnokey account.".into());
+            return;
+        }
+        signer.to_owned()
+    } else {
+        let Some(account) = &state.account else {
+            return;
+        };
+        if account.chain != market.chain {
+            return;
+        }
+        account.address.clone()
+    };
+    state.stage = Stage::Interpreting;
+    state.error = None;
+    let request = InterpretRequest {
+        text: state.text.clone(),
+        signer,
+    };
+    ctx.effects
+        .app(INTERPRET, request)
+        .on_ok(Interpreted.into())
+        .on_err(InterpretFailed.into());
+}
+
+#[fission_reducer(Interpreted)]
+fn interpreted(state: &mut AppState, ctx: &mut ReducerContext<AppState>) {
+    if let (Stage::Interpreting, Some(input)) = (&state.stage, ctx.input.job_ok(INTERPRET)) {
+        state.stage = Stage::Quoting;
+        ctx.effects
+            .app(QUOTE, input)
+            .on_ok(Quoted.into())
+            .on_err(QuoteFailed.into());
+    }
+}
+
+#[fission_reducer(InterpretFailed)]
+fn interpret_failed(state: &mut AppState, ctx: &mut ReducerContext<AppState>) {
+    if matches!(state.stage, Stage::Interpreting) {
+        state.stage = Stage::Draft;
+        state.error = ctx.input.job_err(INTERPRET);
+    }
+}
+
+#[fission_reducer(Quoted)]
+fn quoted(state: &mut AppState, ctx: &mut ReducerContext<AppState>) {
+    if let (Stage::Quoting, Some(review)) = (&state.stage, ctx.input.job_ok(QUOTE)) {
+        state.stage = Stage::Reviewing(review);
+    }
+}
+
+#[fission_reducer(QuoteFailed)]
+fn quote_failed(state: &mut AppState, ctx: &mut ReducerContext<AppState>) {
+    if matches!(state.stage, Stage::Quoting) {
+        state.stage = Stage::Draft;
+        state.error = ctx.input.job_err(QUOTE);
+    }
+}
+
+#[fission_reducer(Edit)]
+fn edit(state: &mut AppState) {
+    if matches!(state.stage, Stage::Reviewing(_) | Stage::Confirmed { .. })
+        || matches!(&state.stage, Stage::Confirming { review, .. } if now() >= review.terms.expires_at + 60)
+    {
+        state.stage = Stage::Draft;
+        state.error = None;
+        state.checking = false;
+        state.exported = false;
+    }
+}
+
+#[fission_reducer(Sign)]
+fn sign(state: &mut AppState, ctx: &mut ReducerContext<AppState>) {
+    match state.stage.begin_signing(now()) {
+        Ok(review) => {
+            state.error = None;
+            if state.cli_mode {
+                ctx.effects
+                    .app(EXPORT, review)
+                    .on_ok(Exported.into())
+                    .on_err(ExportFailed.into());
+            } else {
+                ctx.effects
+                    .app(SIGN, review.terms)
+                    .on_ok(WalletSubmitted.into())
+                    .on_err(SignatureFailed.into());
+            }
+        }
+        Err(error) => state.error = Some(error.into()),
+    }
+}
+
+#[fission_reducer(Exported)]
+fn exported(state: &mut AppState) {
+    if let Stage::Signing(review) = &state.stage {
+        state.stage = Stage::Confirming {
+            review: review.clone(),
+            hash: None,
+        };
+        state.exported = true;
+    }
+}
+
+#[fission_reducer(ExportFailed)]
+fn export_failed(state: &mut AppState, ctx: &mut ReducerContext<AppState>) {
+    if let Stage::Signing(review) = &state.stage {
+        state.stage = Stage::Reviewing(review.clone());
+        state.error = ctx.input.job_err(EXPORT);
+    }
+}
+
+#[fission_reducer(WalletSubmitted)]
+fn wallet_submitted(state: &mut AppState, ctx: &mut ReducerContext<AppState>) {
+    if let (Stage::Signing(review), Some(hash)) = (&state.stage, ctx.input.job_ok(SIGN)) {
+        state.stage = Stage::Confirming {
+            review: review.clone(),
+            hash,
+        };
+        begin_confirmation(state, ctx);
+    }
+}
+
+#[fission_reducer(SignatureFailed)]
+fn signature_failed(state: &mut AppState, ctx: &mut ReducerContext<AppState>) {
+    if let Stage::Signing(review) = &state.stage {
+        state.stage = Stage::Confirming {
+            review: review.clone(),
+            hash: None,
+        };
+        state.error = ctx.input.job_err(SIGN);
+    }
+}
+
+fn begin_confirmation(state: &mut AppState, ctx: &mut ReducerContext<AppState>) {
+    if let Stage::Confirming { review, .. } = &state.stage {
+        if state.checking {
+            return;
+        }
+        state.checking = true;
+        ctx.effects
+            .app(
+                CONFIRM,
+                ConfirmRequest {
+                    terms: review.terms.clone(),
+                },
+            )
+            .on_ok(ReceiptChecked.into())
+            .on_err(ConfirmationFailed.into());
+    }
+}
+
+#[fission_reducer(Check)]
+fn check(state: &mut AppState, ctx: &mut ReducerContext<AppState>) {
+    begin_confirmation(state, ctx);
+}
+
+#[fission_reducer(ReceiptChecked)]
+fn receipt_checked(state: &mut AppState, ctx: &mut ReducerContext<AppState>) {
+    state.checking = false;
+    if let (Stage::Confirming { review, hash }, Some(result)) =
+        (&state.stage, ctx.input.job_ok(CONFIRM))
+    {
+        if let Some(receipt) = result {
+            state.stage = Stage::Confirmed {
+                receipt,
+                hash: hash.clone(),
+                terms: review.terms.clone(),
+            };
+            state.error = None;
+        } else {
+            state.error = Some(
+                "No confirmed settlement yet. Check the wallet activity and check again.".into(),
+            );
+        }
+    }
+}
+
+#[fission_reducer(ConfirmationFailed)]
+fn confirmation_failed(state: &mut AppState, ctx: &mut ReducerContext<AppState>) {
+    state.checking = false;
+    state.error = ctx.input.job_err(CONFIRM);
+}
+
+fn environment() -> Env {
+    let mut env = Env::default();
+    for (locale, file) in [
+        ("en-US", include_str!("../../i18n/en-US.json")),
+        ("es-ES", include_str!("../../i18n/es-ES.json")),
+    ] {
+        let messages: HashMap<String, String> =
+            serde_json::from_str(file).expect("valid checked-in translations");
+        env.i18n.add_bundle(TranslationBundle {
+            locale: Locale::from(locale),
+            messages,
+        });
+    }
+    env.locale = Locale::from("en-US");
+    env
+}
+
+async fn decode<T: DeserializeOwned>(response: gloo_net::http::Response) -> Result<T, String> {
+    if !response.ok() {
+        let status = response.status();
+        return Err(response
+            .json::<serde_json::Value>()
+            .await
+            .ok()
+            .and_then(|value| value.get("error")?.as_str().map(str::to_owned))
+            .unwrap_or_else(|| {
+                format!("Bartender returned HTTP {status}. Check the local server.")
+            }));
+    }
+    response
+        .json()
+        .await
+        .map_err(|_| "Bartender returned invalid data.".into())
+}
+
+async fn post<T: DeserializeOwned>(path: &str, payload: &impl Serialize) -> Result<T, String> {
+    let request = Request::post(path)
+        .json(payload)
+        .map_err(|error| error.to_string())?;
+    let response = request
+        .send()
+        .await
+        .map_err(|_| "Cannot reach the local Bartender server.")?;
+    decode(response).await
+}
+
+pub fn now() -> u64 {
+    (js_sys::Date::now() / 1000.0) as u64
+}
+
+#[wasm_bindgen::prelude::wasm_bindgen(start)]
+pub fn run() -> Result<(), wasm_bindgen::JsValue> {
+    console_error_panic_hook::set_once();
+    let environment = environment();
+    WebApp::<AppState, _>::new(BartenderScreen)
+        .with_design_system::<BartenderDesign>(DesignMode::Dark)
+        .with_sync_env(move |_, env| {
+            env.i18n = environment.i18n.clone();
+            env.locale = environment.locale.clone();
+        })
+        .with_title("Bartender")
+        .with_mount_selector("#fission-web-mount")
+        .with_startup_action(Started)
+        .with_async(|jobs| {
+            jobs.register_job(MARKET, |(), _| async {
+                let response = Request::get("/api/market")
+                    .send()
+                    .await
+                    .map_err(|_| "Start the local Bartender server.")?;
+                decode(response).await
+            });
+            jobs.register_job(WALLET, |(), _| wallet::connect());
+            jobs.register_job(INTERPRET, |request, _| async move {
+                post("/api/interpret", &request).await
+            });
+            jobs.register_job(QUOTE, |request, _| async move {
+                post("/api/quote", &request).await
+            });
+            jobs.register_job(SIGN, |terms, _| wallet::sign(terms));
+            jobs.register_job(EXPORT, |review, _| async move { wallet::export(review) });
+            jobs.register_job(CONFIRM, |request, _| async move {
+                post("/api/confirm", &request).await
+            });
+        })
+        .run()
+        .map_err(|error| wasm_bindgen::JsValue::from_str(&error.to_string()))
+}

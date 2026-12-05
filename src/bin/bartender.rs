@@ -1,0 +1,136 @@
+#[cfg(not(target_arch = "wasm32"))]
+mod server {
+    use std::net::{Ipv4Addr, SocketAddr};
+    use std::path::PathBuf;
+
+    use axum::{
+        extract::{DefaultBodyLimit, State},
+        http::{HeaderMap, StatusCode},
+        response::IntoResponse,
+        routing::{get, post},
+        Json, Router,
+    };
+    use bartender::{
+        intent::{ConfirmRequest, InterpretRequest, QuoteRequest},
+        local::{LocalModel, SwapPack},
+    };
+    use serde_json::json;
+    use tower_http::services::ServeDir;
+
+    #[derive(Clone)]
+    struct App {
+        model: LocalModel,
+        pack: SwapPack,
+        origin: String,
+    }
+
+    pub async fn run() -> anyhow::Result<()> {
+        let port = read("BARTENDER_PORT", "8787").parse()?;
+        let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+        let listener = tokio::net::TcpListener::bind(address).await?;
+        let origin = format!("http://{}", listener.local_addr()?);
+        let app = App {
+            model: LocalModel::new(
+                &read("BARTENDER_MODEL_URL", "http://127.0.0.1:11434/v1"),
+                read("BARTENDER_MODEL", "qwen2.5:1.5b"),
+            )?,
+            pack: SwapPack::from_env()?,
+            origin,
+        };
+        let directory = PathBuf::from(read("BARTENDER_WEB_DIR", "platforms/web"));
+        let router = Router::new()
+            .route("/api/market", get(market))
+            .route("/api/interpret", post(interpret))
+            .route("/api/quote", post(quote))
+            .route("/api/confirm", post(confirm))
+            .layer(DefaultBodyLimit::max(16_384))
+            .nest_service("/assets", ServeDir::new("assets"))
+            .fallback_service(ServeDir::new(directory))
+            .with_state(app.clone());
+        println!("Bartender is listening on {}", app.origin);
+        axum::serve(listener, router).await?;
+        Ok(())
+    }
+
+    fn read(name: &str, default: &str) -> String {
+        std::env::var(name).unwrap_or_else(|_| default.to_owned())
+    }
+
+    async fn market(State(app): State<App>, headers: HeaderMap) -> impl IntoResponse {
+        if let Err(error) = same_host(&app, &headers, false) {
+            return error.into_response();
+        }
+        Json(app.pack.market().clone()).into_response()
+    }
+
+    async fn interpret(
+        State(app): State<App>,
+        headers: HeaderMap,
+        Json(request): Json<InterpretRequest>,
+    ) -> impl IntoResponse {
+        if let Err(error) = same_host(&app, &headers, true) {
+            return error.into_response();
+        }
+        if !bartender::intent::valid_address(&request.signer) {
+            return invalid("Connect a wallet with a valid Gno address.".into());
+        }
+        match app.model.interpret(&request.text).await {
+            Ok(draft) => Json(QuoteRequest { request, draft }).into_response(),
+            Err(error) => invalid(error),
+        }
+    }
+
+    async fn quote(
+        State(app): State<App>,
+        headers: HeaderMap,
+        Json(input): Json<QuoteRequest>,
+    ) -> impl IntoResponse {
+        if let Err(error) = same_host(&app, &headers, true) {
+            return error.into_response();
+        }
+        match app.pack.review(input.draft, &input.request).await {
+            Ok(review) => Json(review).into_response(),
+            Err(error) => invalid(error),
+        }
+    }
+
+    fn invalid(error: String) -> axum::response::Response {
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(json!({"error": error})),
+        )
+            .into_response()
+    }
+
+    async fn confirm(
+        State(app): State<App>,
+        headers: HeaderMap,
+        Json(request): Json<ConfirmRequest>,
+    ) -> impl IntoResponse {
+        if let Err(error) = same_host(&app, &headers, true) {
+            return error.into_response();
+        }
+        match app.pack.confirm(&request.terms).await {
+            Ok(receipt) => Json(receipt).into_response(),
+            Err(error) => (StatusCode::BAD_GATEWAY, Json(json!({"error": error}))).into_response(),
+        }
+    }
+
+    fn same_host(app: &App, headers: &HeaderMap, write: bool) -> Result<(), StatusCode> {
+        let host = headers.get("host").and_then(|value| value.to_str().ok());
+        let origin = headers.get("origin").and_then(|value| value.to_str().ok());
+        if host != app.origin.strip_prefix("http://") || (write && origin != Some(&app.origin)) {
+            return Err(StatusCode::FORBIDDEN);
+        }
+        Ok(())
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    server::run().await
+}
+
+#[cfg(target_arch = "wasm32")]
+fn main() {}

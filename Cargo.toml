@@ -1,0 +1,40 @@
+[package]
+name = "bartender"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "A local intent engine for testnet Gno swaps"
+repository = "https://github.com/ola-893/bartender"
+
+[features]
+browser-test = ["fission/test-driver"]
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+bech32 = "0.11"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+anyhow = "1"
+axum = "0.8"
+base64 = "0.22"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "time"] }
+tower-http = { version = "0.6", features = ["fs"] }
+uuid = { version = "1", features = ["v4"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+console_error_panic_hook = "0.1"
+fission = { version = "0.14.1", default-features = false, features = ["web"] }
+gloo-net = "0.6"
+js-sys = "0.3"
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = ["Window", "Location", "HtmlAnchorElement", "Document"] }
+
+[build-dependencies]
+fission-design-system-codegen = "0.14.1"

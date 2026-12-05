@@ -1,0 +1,17 @@
+Worka
+- The text-input reducer in src/browser/mod.rs adapts the UpdateHomePrompt
+  reducer in crates/worka-ui/src/lib.rs from Worka at
+  7e2df15027eead5fa5ad516d22598f390295c09e. That crate declares
+  MIT OR Apache-2.0 via workspace inheritance. The MIT terms for this
+  adaptation are retained in licenses/Worka-MIT.txt.
+- The typed job and reducer architecture is described in docs/architecture.md.
+
+Fission
+- The Fission Web scaffold and design/dsp.json and design/tokens.json are
+  derived from fission-ui/fission 0.14.1. The design files contain Bartender's
+  palette and local font paths. Fission's Apache-2.0 terms are retained in
+  licenses/Apache-2.0.txt.
+
+Inter
+- design/fonts contains unmodified Inter fonts with the SIL Open Font
+  License and upstream copyright in design/fonts/OFL.txt.

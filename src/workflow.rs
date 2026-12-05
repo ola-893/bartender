@@ -1,0 +1,34 @@
+use crate::intent::{Receipt, Review};
+
+#[derive(Clone, Debug, Default)]
+pub enum Stage {
+    #[default]
+    Draft,
+    Interpreting,
+    Quoting,
+    Reviewing(Review),
+    Signing(Review),
+    Confirming {
+        review: Review,
+        hash: Option<String>,
+    },
+    Confirmed {
+        receipt: Receipt,
+        hash: Option<String>,
+        terms: crate::intent::Terms,
+    },
+}
+
+impl Stage {
+    pub fn begin_signing(&mut self, now: u64) -> Result<Review, &'static str> {
+        let Self::Reviewing(review) = self else {
+            return Err("Review the quoted terms before signing.");
+        };
+        if now >= review.terms.expires_at {
+            return Err("The quote expired. Request a fresh quote.");
+        }
+        let review = review.clone();
+        *self = Self::Signing(review.clone());
+        Ok(review)
+    }
+}
