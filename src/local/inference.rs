@@ -288,6 +288,7 @@ impl Endpoint {
                     "minimum_output is the explicit minimum TOTAL output before splitting. Never infer a minimum from a target or quote. ",
                     "Use null for each missing or ambiguous field. 'this wallet' without a literal address means null. ",
                     "The order may span several lines from the same user. Keep earlier details unless the user explicitly updates them. ",
+                    "A question asking what the user can do with the remainder is informational. Extract the swap and payment terms and leave stake_remainder null unless explicitly directed to stake. ",
                     "The order can be written in English or Spanish. ",
                     "Set stake_remainder to \"yes\" only when the user explicitly asks to stake the remainder after the transfer for their own wallet through GnoSwap. Otherwise set it to null. Reject other staking recipients, protocols, or amounts as unsupported. ",
                     "For an unsupported action or extra condition set unsupported to a short reason, otherwise null. ",

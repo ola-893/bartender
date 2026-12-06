@@ -43,7 +43,10 @@ pub(super) fn signer(state: &AppState) -> Option<String> {
 pub(super) fn go(state: &mut AppState, page: Page, ctx: &mut ReducerContext<AppState>) {
     ctx.effects.navigate(page.path());
     match page {
-        Page::Order => state.quote_after_connect = false,
+        Page::Order => {
+            state.quote_after_connect = false;
+            state.stake_after_connect = None;
+        }
         Page::Chalkboard => {
             ctx.effects
                 .app(LOAD_HISTORY, ())

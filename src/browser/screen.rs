@@ -19,6 +19,8 @@ impl From<OrderPanel> for Widget {
             Stage::Draft => Widget::from(IntentForm),
             Stage::Interpreting => progress("interpreting"),
             Stage::Quoting => progress("quoting"),
+            Stage::Discovering => progress("quoting"),
+            Stage::Choosing(options) => super::remainder::DiscoveryPanel(options.clone()).into(),
             Stage::Reviewing(review) => ReviewPanel {
                 review: review.clone(),
                 width: panel.width,
@@ -80,23 +82,35 @@ impl From<OrderPanel> for Widget {
                         .size(26.0)
                         .weight(700)
                         .color(theme.colors.success),
-                    Text::new(format!(
-                        "{} {}",
-                        human_units(receipt.output, terms.output_decimals),
-                        terms.output_symbol
-                    ))
+                    Text::new(if terms.stake_origin.is_some() {
+                        format!(
+                            "{} xGNS",
+                            human_units(receipt.staked.unwrap_or_default(), terms.output_decimals)
+                        )
+                    } else {
+                        format!(
+                            "{} {}",
+                            human_units(receipt.output, terms.output_decimals),
+                            terms.output_symbol
+                        )
+                    })
                     .size(32.0)
                     .weight(700)
                     .color(theme.colors.heading),
-                    TermLine(
-                        "recipient",
-                        format!(
-                            "{} {} · {}",
-                            human_units(receipt.recipient_amount, terms.output_decimals),
-                            terms.output_symbol,
-                            terms.recipient
+                    if terms.stake_origin.is_some() {
+                        empty()
+                    } else {
+                        TermLine(
+                            "recipient",
+                            format!(
+                                "{} {} · {}",
+                                human_units(receipt.recipient_amount, terms.output_decimals),
+                                terms.output_symbol,
+                                terms.recipient
+                            ),
                         )
-                    ),
+                        .into()
+                    },
                     TermLine(
                         if receipt.staked.is_some() {
                             "position"
@@ -123,6 +137,11 @@ impl From<OrderPanel> for Widget {
                     } else {
                         Widget::from(Spacer::default())
                     },
+                    super::remainder::ReceiptRemainder(
+                        terms.clone(),
+                        receipt.clone(),
+                        hash.clone()
+                    ),
                     action("new", "reset", ctx.bind(Edit, reduce!(edit)), false, false)
                 ],
                 ..Default::default()
@@ -144,7 +163,7 @@ impl From<OrderPanel> for Widget {
         let chatting = !state.conversation.is_empty()
             && matches!(
                 state.stage,
-                Stage::Draft | Stage::Interpreting | Stage::Quoting
+                Stage::Draft | Stage::Interpreting | Stage::Quoting | Stage::Discovering
             );
         if chatting {
             if !matches!(state.stage, Stage::Draft) {
@@ -375,6 +394,9 @@ struct ReviewPanel {
 
 impl From<ReviewPanel> for Widget {
     fn from(panel: ReviewPanel) -> Self {
+        if panel.review.terms.stake_origin.is_some() {
+            return StakeOnlyReview(panel.review).into();
+        }
         let (ctx, view) = fission::build::current::<AppState>();
         let theme = &view.env().theme.tokens;
         let review = panel.review;
@@ -382,6 +404,7 @@ impl From<ReviewPanel> for Widget {
         let estimate = review.estimated_output;
         let share = split(estimate, terms.split_bps);
         let staking = terms.stake.is_some();
+        let discovery = terms.chain == crate::intent::ONYX && view.state().pending_quote.is_some();
         let token = |amount| {
             format!(
                 "{} {}",
@@ -503,6 +526,20 @@ impl From<ReviewPanel> for Widget {
                     wrap: FlexWrap::Wrap,
                     children: widgets![
                         action("edit", "edit", ctx.bind(Edit, reduce!(edit)), false, true),
+                        if discovery {
+                            action(
+                                "remainder_options",
+                                "remainder-options",
+                                ctx.bind(
+                                    super::remainder::OpenOptions,
+                                    reduce!(super::remainder::open_options),
+                                ),
+                                false,
+                                true,
+                            )
+                        } else {
+                            empty()
+                        },
                         action(
                             if view.state().cli_mode && !staking {
                                 "export"
@@ -514,6 +551,75 @@ impl From<ReviewPanel> for Widget {
                             false,
                             false
                         ),
+                    ],
+                    ..Default::default()
+                }
+            ],
+            ..Default::default()
+        }
+        .into()
+    }
+}
+
+struct StakeOnlyReview(Review);
+
+impl From<StakeOnlyReview> for Widget {
+    fn from(widget: StakeOnlyReview) -> Self {
+        let (ctx, view) = fission::build::current::<AppState>();
+        let theme = &view.env().theme.tokens;
+        let review = widget.0;
+        let terms = review.terms;
+        let stake = terms.stake.expect("stake-only review has stake terms");
+        let amount = human_units(stake.amount, terms.output_decimals);
+        Column {
+            gap: Some(theme.spacing.m),
+            children: widgets![
+                Text::new(tr("review_stake_only"))
+                    .size(theme.typography.heading1_size)
+                    .family(DISPLAY_FAMILY)
+                    .color(theme.colors.heading),
+                TermLine("stake_amount", format!("{amount} GNS → {amount} xGNS")),
+                TermLine("signer", terms.signer),
+                TermLine("stake_destination", crate::plan::STAKER.into()),
+                TermLine("network", terms.chain),
+                TermLine(
+                    "fee",
+                    format!(
+                        "{} GNOT",
+                        human_units(review.estimated_fee_ugnot, INPUT_DECIMALS)
+                    )
+                ),
+                TermLine(
+                    "storage_estimate",
+                    format!(
+                        "{} GNOT",
+                        human_units(
+                            review.estimated_storage_ugnot.unwrap_or_default(),
+                            INPUT_DECIMALS
+                        )
+                    )
+                ),
+                TermLine("source_receipt", terms.stake_origin.unwrap_or_default()),
+                Text::new(tr("stake_access")).wrap(true),
+                Row {
+                    gap: Some(theme.spacing.s),
+                    justify_content: JustifyContent::End,
+                    wrap: FlexWrap::Wrap,
+                    children: widgets![
+                        action(
+                            "edit",
+                            "edit-stake",
+                            ctx.bind(Edit, reduce!(edit)),
+                            false,
+                            true
+                        ),
+                        action(
+                            "sign",
+                            "sign-stake",
+                            ctx.bind(Sign, reduce!(sign)),
+                            false,
+                            false
+                        )
                     ],
                     ..Default::default()
                 }

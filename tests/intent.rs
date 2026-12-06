@@ -208,3 +208,64 @@ fn staking_plan_uses_the_swap_output_then_the_payment_remainder() {
     review.estimated_storage_ugnot = Some(2_601_900);
     assert!(Stage::Reviewing(review).begin_signing(101).is_ok());
 }
+
+#[test]
+fn discovery_uses_exact_base_units_and_rechecks_refreshes() {
+    use bartender::remainder::{
+        after_payment, asks_about_remainder, stake_limit, OptionStatus, RemainderOptions,
+    };
+
+    let initial = after_payment(1_111_357, 1_002);
+    assert_eq!(initial, 1_000_000);
+    assert!(stake_limit(initial).is_ok());
+
+    let refreshed = after_payment(1_111_293, 1_002);
+    assert_eq!(refreshed, 999_942);
+    assert!(matches!(
+        stake_limit(refreshed),
+        Err(OptionStatus::BelowMinimum)
+    ));
+    assert!(matches!(
+        stake_limit(1_000_001),
+        Err(OptionStatus::Fractional)
+    ));
+    assert!(Stage::Choosing(RemainderOptions {
+        output: 1_111_293,
+        remainder: refreshed,
+        keep: OptionStatus::Unavailable("test".into()),
+        stake: OptionStatus::BelowMinimum,
+        previous_remainder: Some(initial),
+    })
+    .begin_signing(100)
+    .is_err());
+    assert!(asks_about_remainder(
+        "What can I do with the GNS left after the payment?"
+    ));
+    assert!(!asks_about_remainder("Stake the remainder for me."));
+}
+
+#[test]
+fn stake_only_batch_cannot_repeat_the_swap_or_payment() {
+    use bartender::plan::{StakeTerms, STAKER};
+
+    let mut terms = draft()
+        .resolve(&request(), &market(), 100, "a".repeat(32))
+        .unwrap();
+    terms.stake_origin = Some(terms.nonce);
+    terms.nonce = "b".repeat(32);
+    terms.stake = Some(StakeTerms {
+        guard_realm: "gno.land/r/bartender/stake_guard".into(),
+        amount: 1_000_000,
+    });
+    let tx = terms.wallet_message();
+    let calls = tx["messages"].as_array().unwrap();
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[0]["value"]["func"], "Approve");
+    assert_eq!(calls[1]["value"]["func"], "Delegate");
+    assert_eq!(calls[1]["value"]["pkg_path"], STAKER);
+    assert_eq!(
+        calls[1]["value"]["args"],
+        serde_json::json!([SIGNER, "1000000", ""])
+    );
+    assert_eq!(tx["memo"], format!("Bartender stake {}", "b".repeat(32)));
+}

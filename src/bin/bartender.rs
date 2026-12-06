@@ -14,6 +14,7 @@ mod server {
         intent::{ConfirmRequest, QuoteRequest},
         local::{Inference, SwapPack},
         models::InferenceRequest,
+        remainder::{RemainderRequest, StakeOnlyRequest},
     };
     use serde_json::json;
     use tower_http::{
@@ -51,6 +52,8 @@ mod server {
             .route_service("/cellar", ServeFile::new(directory.join("index.html")))
             .route("/api/interpret", post(interpret))
             .route("/api/quote", post(quote))
+            .route("/api/remainder", post(remainder))
+            .route("/api/stake-only", post(stake_only))
             .route("/api/confirm", post(confirm))
             .layer(DefaultBodyLimit::max(16_384))
             .nest_service("/assets", ServeDir::new("assets"))
@@ -143,6 +146,34 @@ mod server {
             return error.into_response();
         }
         match app.pack.review(input.draft, &input.request).await {
+            Ok(review) => Json(review).into_response(),
+            Err(error) => invalid(error),
+        }
+    }
+
+    async fn remainder(
+        State(app): State<App>,
+        headers: HeaderMap,
+        Json(request): Json<RemainderRequest>,
+    ) -> impl IntoResponse {
+        if let Err(error) = same_host(&app, &headers, true) {
+            return error.into_response();
+        }
+        match app.pack.remainder(request).await {
+            Ok(result) => Json(result).into_response(),
+            Err(error) => invalid(error),
+        }
+    }
+
+    async fn stake_only(
+        State(app): State<App>,
+        headers: HeaderMap,
+        Json(request): Json<StakeOnlyRequest>,
+    ) -> impl IntoResponse {
+        if let Err(error) = same_host(&app, &headers, true) {
+            return error.into_response();
+        }
+        match app.pack.stake_only(request).await {
             Ok(review) => Json(review).into_response(),
             Err(error) => invalid(error),
         }

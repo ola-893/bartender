@@ -131,6 +131,8 @@ pub struct Terms {
     pub nonce: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stake: Option<crate::plan::StakeTerms>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stake_origin: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -149,7 +151,7 @@ pub struct InterpretRequest {
     pub signer: String,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub struct ConfirmRequest {
     pub terms: Terms,
     #[serde(default)]
@@ -224,6 +226,7 @@ impl Draft {
             expires_at: now + EXPIRY_SECONDS,
             nonce,
             stake,
+            stake_origin: None,
         })
     }
 
@@ -512,8 +515,11 @@ impl Terms {
                     "func": "Execute", "args": self.args()
                 }}
             ],
-            "memo": format!("Bartender {}", self.nonce)
+            "memo": self.wallet_memo()
         });
+        if self.stake_origin.is_some() {
+            wallet["messages"] = serde_json::json!([]);
+        }
         if let (
             Some(stake),
             Some(crate::plan::Action::Stake {
@@ -526,25 +532,35 @@ impl Terms {
         {
             let amount = amount.to_string();
             let staker_address = realm_address(destination);
-            wallet["messages"]
+            let messages = wallet["messages"]
                 .as_array_mut()
-                .expect("constructed messages")
-                .extend([
-                    serde_json::json!({"type": "/vm.m_call", "value": {
-                        "caller": self.signer, "send": "", "pkg_path": stake.guard_realm,
-                        "func": "CheckRemainder", "args": [self.nonce, amount]
-                    }}),
-                    serde_json::json!({"type": "/vm.m_call", "value": {
-                        "caller": self.signer, "send": "", "pkg_path": "gno.land/r/gnoswap/gns",
-                        "func": "Approve", "args": [staker_address, amount]
-                    }}),
-                    serde_json::json!({"type": "/vm.m_call", "value": {
-                        "caller": self.signer, "send": "", "pkg_path": destination,
-                        "func": "Delegate", "args": [beneficiary, amount, ""]
-                    }}),
-                ]);
+                .expect("constructed messages");
+            if self.stake_origin.is_none() {
+                messages.push(serde_json::json!({"type": "/vm.m_call", "value": {
+                    "caller": self.signer, "send": "", "pkg_path": stake.guard_realm,
+                    "func": "CheckRemainder", "args": [self.nonce, amount]
+                }}));
+            }
+            messages.extend([
+                serde_json::json!({"type": "/vm.m_call", "value": {
+                    "caller": self.signer, "send": "", "pkg_path": "gno.land/r/gnoswap/gns",
+                    "func": "Approve", "args": [staker_address, amount]
+                }}),
+                serde_json::json!({"type": "/vm.m_call", "value": {
+                    "caller": self.signer, "send": "", "pkg_path": destination,
+                    "func": "Delegate", "args": [beneficiary, amount, ""]
+                }}),
+            ]);
         }
         wallet
+    }
+
+    pub fn wallet_memo(&self) -> String {
+        if self.stake_origin.is_some() {
+            format!("Bartender stake {}", self.nonce)
+        } else {
+            format!("Bartender {}", self.nonce)
+        }
     }
 }
 

@@ -1,14 +1,31 @@
 use std::time::Duration;
 
+use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};
 
 use crate::intent::{Review, Terms};
 use crate::plan::{STAKER, XGNS};
+use crate::remainder::PlanCost;
 
 use super::ChainRpc;
 
 const GUARD_SOURCE: &str = include_str!("../../gno/stake_guard/stake_guard.gno");
 const STAKER_IMPLEMENTATION: &str = "gno.land/r/gnoswap/gov/staker/v1";
+
+pub(super) fn require_memo(terms: &Terms, transaction: &Value) -> Result<(), String> {
+    let tx = transaction["tx"]
+        .as_str()
+        .and_then(|encoded| STANDARD.decode(encoded).ok())
+        .ok_or("Onyx did not return the committed transaction bytes.")?;
+    let memo = terms.wallet_memo();
+    // Amino encodes the transaction memo last, as field 4 (a length-delimited string).
+    let mut field = vec![0x22, memo.len() as u8];
+    field.extend_from_slice(memo.as_bytes());
+    if !tx.ends_with(&field) {
+        return Err("The transaction memo does not match the reviewed order.".into());
+    }
+    Ok(())
+}
 
 pub(super) async fn require_guard(rpc: &ChainRpc, terms: &Terms) -> Result<(), String> {
     let guard = &terms
@@ -42,7 +59,7 @@ pub(super) async fn require_guard(rpc: &ChainRpc, terms: &Terms) -> Result<(), S
     Ok(())
 }
 
-pub(super) async fn simulate(rpc: &ChainRpc, review: &Review) -> Result<u64, String> {
+pub(super) async fn simulate(rpc: &ChainRpc, review: &Review) -> Result<PlanCost, String> {
     let mut tx = review.unsigned_amino();
     // The public Onyx simulation checks a conventional MsgCall batch with a
     // placeholder signature. This file cannot authorize a broadcast.
@@ -78,24 +95,37 @@ pub(super) async fn simulate(rpc: &ChainRpc, review: &Review) -> Result<u64, Str
         .lines()
         .find_map(|line| line.strip_prefix("EVENTS:"))
         .and_then(|events| serde_json::from_str(events.trim()).ok())
-        .ok_or("The Onyx simulation omitted staking events.")?;
+        .ok_or("The Onyx simulation omitted settlement events.")?;
     verify_events(&review.terms, &events)?;
     let storage = text
         .lines()
         .find_map(|line| line.strip_prefix("STORAGE FEE:"));
-    match storage {
+    let storage_ugnot = match storage {
         Some(line) => line
             .trim()
             .strip_suffix("ugnot")
             .and_then(|n| n.parse().ok())
-            .ok_or_else(|| "Onyx returned an unreadable staking storage fee.".into()),
+            .ok_or("Onyx returned an unreadable storage deposit."),
         None => Ok(0),
-    }
+    }?;
+    let network_ugnot = text
+        .lines()
+        .find_map(|line| {
+            line.split_once("gas fee: ")?
+                .1
+                .split_once("ugnot")?
+                .0
+                .parse()
+                .ok()
+        })
+        .unwrap_or(review.estimated_fee_ugnot);
+    Ok(PlanCost {
+        network_ugnot,
+        storage_ugnot,
+    })
 }
 
 pub(super) fn verify_events(terms: &Terms, events: &Value) -> Result<(), String> {
-    let stake = terms.stake.as_ref().ok_or("Missing stake terms.")?;
-    let amount = stake.amount.to_string();
     let events = events
         .as_array()
         .ok_or("Onyx did not report staking events.")?;
@@ -119,21 +149,31 @@ pub(super) fn verify_events(terms: &Terms, events: &Value) -> Result<(), String>
     };
     let signer = terms.signer.as_str();
     let nonce = terms.nonce.as_str();
-    let Some(swap) = find_after(
-        0,
-        &terms.realm,
-        "BartenderSettled",
-        &[("signer", signer), ("nonce", nonce)],
-    ) else {
-        return Err("The transaction did not record the reviewed swap and split.".into());
+    let swap = if terms.stake_origin.is_none() {
+        find_after(
+            0,
+            &terms.realm,
+            "BartenderSettled",
+            &[("signer", signer), ("nonce", nonce)],
+        )
+        .ok_or("The transaction did not record the reviewed swap and split.")?
+    } else {
+        0
     };
-    let Some(guard) = find_after(
-        swap,
-        &stake.guard_realm,
-        "BartenderStakeChecked",
-        &[("signer", signer), ("nonce", nonce), ("amount", &amount)],
-    ) else {
-        return Err("The transaction did not check the actual stake remainder.".into());
+    let Some(stake) = &terms.stake else {
+        return Ok(());
+    };
+    let amount = stake.amount.to_string();
+    let guard = if terms.stake_origin.is_none() {
+        find_after(
+            swap,
+            &stake.guard_realm,
+            "BartenderStakeChecked",
+            &[("signer", signer), ("nonce", nonce), ("amount", &amount)],
+        )
+        .ok_or("The transaction did not check the actual stake remainder.")?
+    } else {
+        0
     };
     let xgns = format!("{XGNS}.xGNS.0000000");
     let Some(minted) = find_after(

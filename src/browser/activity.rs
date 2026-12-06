@@ -126,6 +126,14 @@ impl From<LedgerRow> for Widget {
                 amount(entry.receipt.recipient_amount),
                 short_address(&terms.recipient)
             )
+        } else if terms.stake_origin.is_some() {
+            format!(
+                "{} xGNS",
+                human_units(
+                    entry.receipt.staked.unwrap_or_default(),
+                    terms.output_decimals
+                )
+            )
         } else {
             format!(
                 "{} GNOT / {}",
@@ -158,14 +166,19 @@ impl From<LedgerRow> for Widget {
         ];
         if expanded {
             children.extend(widgets![
-                TermLine(
-                    "recipient",
-                    format!(
-                        "{} · {}",
-                        amount(entry.receipt.recipient_amount),
-                        terms.recipient
+                if terms.stake_origin.is_some() {
+                    super::screen::empty()
+                } else {
+                    TermLine(
+                        "recipient",
+                        format!(
+                            "{} · {}",
+                            amount(entry.receipt.recipient_amount),
+                            terms.recipient
+                        ),
                     )
-                ),
+                    .into()
+                },
                 if let Some(staked) = entry.receipt.staked {
                     TermLine(
                         "position",
@@ -174,9 +187,18 @@ impl From<LedgerRow> for Widget {
                 } else {
                     TermLine("kept", amount(entry.receipt.signer_amount))
                 },
-                TermLine("minimum", amount(terms.minimum_output)),
+                if let Some(source) = &terms.stake_origin {
+                    TermLine("source_receipt", source.clone())
+                } else {
+                    TermLine("minimum", amount(terms.minimum_output))
+                },
                 TermLine("signer", terms.signer.clone()),
-                TermLine("receipt_id", wrappable(&terms.nonce))
+                TermLine("receipt_id", wrappable(&terms.nonce)),
+                super::remainder::ReceiptRemainder(
+                    terms.clone(),
+                    entry.receipt.clone(),
+                    entry.hash.clone()
+                )
             ]);
             if let Some(hash) = entry.hash {
                 children.push(TermLine("hash", hash).into());

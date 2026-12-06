@@ -16,6 +16,7 @@ pub struct StakeTerms {
 pub enum OutputRef {
     SwapOutput(usize),
     SendRemainder(usize),
+    KeptReceipt,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -41,6 +42,18 @@ pub enum Action<'a> {
 
 impl Terms {
     pub fn actions(&self) -> Vec<Action<'_>> {
+        if self.stake_origin.is_some() {
+            return self
+                .stake
+                .iter()
+                .map(|stake| Action::Stake {
+                    input: OutputRef::KeptReceipt,
+                    amount: stake.amount,
+                    beneficiary: &self.signer,
+                    destination: STAKER,
+                })
+                .collect();
+        }
         let mut actions = vec![
             Action::Swap {
                 input: &self.input_path,

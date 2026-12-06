@@ -27,6 +27,10 @@ impl From<BartenderScreen> for Widget {
         ctx.register::<InterpretFailed, _>(reduce!(interpret_failed));
         ctx.register::<Quoted, _>(reduce!(quoted));
         ctx.register::<QuoteFailed, _>(reduce!(quote_failed));
+        ctx.register::<remainder::OptionsLoaded, _>(reduce!(remainder::options_loaded));
+        ctx.register::<remainder::OptionsFailed, _>(reduce!(remainder::options_failed));
+        ctx.register::<remainder::StakeQuoted, _>(reduce!(remainder::stake_quoted));
+        ctx.register::<remainder::StakeQuoteFailed, _>(reduce!(remainder::stake_quote_failed));
         ctx.register::<Exported, _>(reduce!(exported));
         ctx.register::<ExportFailed, _>(reduce!(export_failed));
         ctx.register::<WalletSubmitted, _>(reduce!(wallet_submitted));

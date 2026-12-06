@@ -285,6 +285,7 @@ async fn signed_batch_executes_and_rolls_back_on_chain() {
         expires_at: timestamp() + 300,
         nonce: "a".repeat(32),
         stake: None,
+        stake_origin: None,
     };
 
     let output = wallet

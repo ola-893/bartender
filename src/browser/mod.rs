@@ -5,6 +5,7 @@ mod history;
 mod landing_art;
 mod model_picker;
 mod prompts;
+mod remainder;
 mod screen;
 mod shell;
 mod tavern;
@@ -22,6 +23,9 @@ use crate::intent::{
     WalletBalances,
 };
 use crate::models::{InferenceRequest, ModelCatalog, ModelSelection};
+use crate::remainder::{
+    asks_about_remainder, Disposition, RemainderRequest, RemainderResult, StakeOnlyRequest,
+};
 use crate::workflow::Stage;
 use conversation::OrderTurn;
 use shell::BartenderScreen;
@@ -46,6 +50,8 @@ pub struct AppState {
     conversation: Vec<OrderTurn>,
     pending_quote: Option<QuoteRequest>,
     quote_after_connect: bool,
+    remainder_requested: bool,
+    stake_after_connect: Option<StakeOnlyRequest>,
     stage: Stage,
     error: Option<String>,
     connecting: bool,
@@ -80,6 +86,8 @@ job!(LoadModels, MODELS, (), ModelCatalog);
 job!(ConnectWallet, WALLET, (), Account);
 job!(InterpretDraft, INTERPRET, InferenceRequest, QuoteRequest);
 job!(QuoteSwap, QUOTE, QuoteRequest, Review);
+job!(FindRemainder, REMAINDER, RemainderRequest, RemainderResult);
+job!(QuoteStakeOnly, STAKE_ONLY, StakeOnlyRequest, Review);
 job!(RequestSignature, SIGN, Terms, Option<String>);
 job!(ReadConfirmation, CONFIRM, ConfirmRequest, Option<Receipt>);
 job!(ExportTransaction, EXPORT, Review, ());
@@ -165,6 +173,10 @@ fn wallet_connected(state: &mut AppState, ctx: &mut ReducerContext<AppState>) {
     }
     state.account = Some(account);
     tavern::load_balances(state, ctx);
+    if let Some(request) = state.stake_after_connect.take() {
+        remainder::prepare_stake(state, ctx, request);
+        return;
+    }
     if std::mem::take(&mut state.quote_after_connect) {
         ctx.effects.navigate(tavern::Page::Order.path());
         quote_order(state, ctx);
@@ -198,6 +210,20 @@ fn prepare(state: &mut AppState, ctx: &mut ReducerContext<AppState>) {
             quote_order(state, ctx);
         }
         return;
+    }
+    if market.chain == crate::intent::ONYX && asks_about_remainder(&state.text) {
+        state.remainder_requested = true;
+        let question = state.text.trim().to_ascii_lowercase();
+        if question.starts_with("what ") || question == "remainder options" {
+            state.text.clear();
+            if state.pending_quote.is_some() {
+                quote_order(state, ctx);
+            } else {
+                state.error =
+                    Some("Complete a swap-and-send order to see options for what’s left.".into());
+            }
+            return;
+        }
     }
     let turn = OrderTurn::new(
         state.text.trim().to_owned(),
@@ -281,6 +307,10 @@ fn quote_order(state: &mut AppState, ctx: &mut ReducerContext<AppState>) {
         return;
     }
     order.request.signer = signer;
+    if state.remainder_requested {
+        remainder::request_options(state, ctx, order, None, None);
+        return;
+    }
     state.stage = Stage::Quoting;
     state.error = None;
     ctx.effects
@@ -317,13 +347,18 @@ fn quote_failed(state: &mut AppState, ctx: &mut ReducerContext<AppState>) {
 
 #[fission_reducer(Edit)]
 fn edit(state: &mut AppState) {
-    if matches!(state.stage, Stage::Reviewing(_) | Stage::Confirmed { .. })
-        || matches!(&state.stage, Stage::Confirming { review, .. } if now() >= review.terms.expires_at + 60)
+    if matches!(
+        state.stage,
+        Stage::Reviewing(_) | Stage::Choosing(_) | Stage::Confirmed { .. }
+    ) || matches!(&state.stage, Stage::Confirming { review, .. } if now() >= review.terms.expires_at + 60)
     {
-        if !matches!(state.stage, Stage::Reviewing(_)) {
+        if !matches!(&state.stage, Stage::Reviewing(review) if review.terms.stake_origin.is_none())
+            && !matches!(state.stage, Stage::Choosing(_))
+        {
             state.conversation.clear();
             state.pending_quote = None;
             state.text.clear();
+            state.remainder_requested = false;
         }
         state.stage = Stage::Draft;
         state.error = None;
@@ -338,6 +373,8 @@ fn new_conversation(state: &mut AppState) {
         state.conversation.clear();
         state.pending_quote = None;
         state.quote_after_connect = false;
+        state.remainder_requested = false;
+        state.stake_after_connect = None;
         state.text.clear();
         state.error = None;
     }
@@ -577,6 +614,12 @@ pub fn run() -> Result<(), wasm_bindgen::JsValue> {
             });
             jobs.register_job(QUOTE, |request, _| async move {
                 post("/api/quote", &request).await
+            });
+            jobs.register_job(REMAINDER, |request, _| async move {
+                post("/api/remainder", &request).await
+            });
+            jobs.register_job(STAKE_ONLY, |request, _| async move {
+                post("/api/stake-only", &request).await
             });
             jobs.register_job(SIGN, |terms, _| wallet::sign(terms));
             jobs.register_job(EXPORT, |review, _| async move { wallet::export(review) });

@@ -6,6 +6,8 @@ pub enum Stage {
     Draft,
     Interpreting,
     Quoting,
+    Discovering,
+    Choosing(crate::remainder::RemainderOptions),
     Reviewing(Review),
     Signing(Review),
     Confirming {

@@ -4,7 +4,11 @@ use crate::intent::{
     split, valid_address, valid_nonce, Draft, InterpretRequest, KegQuote, Market, Receipt, Review,
     Terms, WalletBalances, GNS, LOCAL, LOCAL_REALM, ONYX, ROUTER, WRAPPED, WRAP_REALM,
 };
-use crate::plan::STAKE_UNIT;
+use crate::plan::{StakeTerms, STAKER, STAKE_UNIT};
+use crate::remainder::{
+    after_payment, stake_limit, Disposition, OptionStatus, PlanCost, RemainderOptions,
+    RemainderRequest, RemainderResult, StakeOnlyRequest,
+};
 use uuid::Uuid;
 
 use super::{stake, ChainRpc};
@@ -118,6 +122,20 @@ impl SwapPack {
     }
 
     pub async fn review(&self, draft: Draft, request: &InterpretRequest) -> Result<Review, String> {
+        let (mut terms, output) = self.quote_terms(draft, request).await?;
+        if let Some(stake) = &mut terms.stake {
+            let remainder = after_payment(output, terms.split_bps);
+            stake_limit(remainder).map_err(|_| format!("GnoSwap stakes whole GNS only. The quoted remainder is {} GNS. Change the input or split and get a new quote.", crate::intent::human_units(remainder, self.market.decimals)))?;
+            stake.amount = remainder;
+        }
+        self.prepare_review(terms, output, false).await
+    }
+
+    async fn quote_terms(
+        &self,
+        draft: Draft,
+        request: &InterpretRequest,
+    ) -> Result<(Terms, u64), String> {
         let mut terms = draft.resolve(
             request,
             &self.market,
@@ -140,13 +158,15 @@ impl SwapPack {
         }
         self.require_realm().await?;
         terms.expires_at = now()? + crate::intent::EXPIRY_SECONDS;
-        if let Some(stake) = &mut terms.stake {
-            let remainder = estimated_output - split(estimated_output, terms.split_bps);
-            if remainder < STAKE_UNIT || remainder % STAKE_UNIT != 0 {
-                return Err(format!("GnoSwap stakes whole GNS only. The quoted remainder is {} GNS. Change the input or split and get a new quote.", crate::intent::human_units(remainder, self.market.decimals)));
-            }
-            stake.amount = remainder;
-        }
+        Ok((terms, estimated_output))
+    }
+
+    async fn prepare_review(
+        &self,
+        terms: Terms,
+        estimated_output: u64,
+        simulate_keep: bool,
+    ) -> Result<Review, String> {
         let with_stake = terms.stake.is_some();
         let mut review = Review {
             terms,
@@ -161,11 +181,131 @@ impl SwapPack {
                 .max(if with_stake { 250_000_000 } else { 0 }),
             estimated_storage_ugnot: None,
         };
-        if with_stake {
+        if with_stake && review.terms.stake_origin.is_none() {
             stake::require_guard(&self.rpc, &review.terms).await?;
-            review.estimated_storage_ugnot = Some(stake::simulate(&self.rpc, &review).await?);
+        }
+        if with_stake || simulate_keep {
+            let cost = stake::simulate(&self.rpc, &review).await?;
+            review.estimated_storage_ugnot = Some(cost.storage_ugnot);
+            review.estimated_fee_ugnot = cost.network_ugnot;
         }
         Ok(review)
+    }
+
+    pub async fn remainder(&self, request: RemainderRequest) -> Result<RemainderResult, String> {
+        if self.market.chain != ONYX {
+            return Err("Remainder discovery is available on Onyx.".into());
+        }
+        let (mut keep, output) = self
+            .quote_terms(request.order.draft, &request.order.request)
+            .await?;
+        keep.stake = None;
+        let remainder = after_payment(output, keep.split_bps);
+        if request.selection == Some(Disposition::Keep) {
+            return self
+                .prepare_review(keep, output, true)
+                .await
+                .map(RemainderResult::Review);
+        }
+        let staking = stake_limit(remainder).and_then(|()| {
+            let guard_realm = self.market.stake_guard.clone().ok_or_else(|| {
+                OptionStatus::Unavailable("The staking guard is not configured.".into())
+            })?;
+            let mut terms = keep.clone();
+            terms.stake = Some(StakeTerms {
+                guard_realm,
+                amount: remainder,
+            });
+            Ok(terms)
+        });
+        if request.selection == Some(Disposition::Stake) {
+            if let Ok(terms) = &staking {
+                match self.prepare_review(terms.clone(), output, true).await {
+                    Ok(review) => return Ok(RemainderResult::Review(review)),
+                    Err(error) => {
+                        return Ok(RemainderResult::Options(RemainderOptions {
+                            output,
+                            remainder,
+                            keep: option_cost(self.prepare_review(keep, output, true).await),
+                            stake: OptionStatus::Unavailable(error),
+                            previous_remainder: request.previous_remainder,
+                        }));
+                    }
+                }
+            }
+        }
+        let (keep, stake) = tokio::join!(self.prepare_review(keep, output, true), async {
+            match staking {
+                Ok(terms) => option_cost(self.prepare_review(terms, output, true).await),
+                Err(reason) => reason,
+            }
+        });
+        Ok(RemainderResult::Options(RemainderOptions {
+            output,
+            remainder,
+            keep: option_cost(keep),
+            stake,
+            previous_remainder: request.previous_remainder,
+        }))
+    }
+
+    pub async fn stake_only(&self, request: StakeOnlyRequest) -> Result<Review, String> {
+        let StakeOnlyRequest { source } = request;
+        if self.market.chain != ONYX
+            || source.terms.stake.is_some()
+            || source.terms.stake_origin.is_some()
+        {
+            return Err("Choose a settled Onyx receipt where the signer kept the GNS.".into());
+        }
+        let guard_realm = self
+            .market
+            .stake_guard
+            .clone()
+            .ok_or("Staking is unavailable on this server.")?;
+        let receipt = self
+            .confirm(&source.terms, source.hash.as_deref())
+            .await?
+            .ok_or("The original swap receipt is not confirmed.")?;
+        if let Some(hash) = &source.hash {
+            let transaction = self.rpc.transaction(hash).await?;
+            let result = transaction
+                .pointer("/tx_result/ResponseBase")
+                .ok_or("Onyx did not report the original transaction result.")?;
+            stake::verify_events(&source.terms, &result["Events"])?;
+            if result["Events"].as_array().is_some_and(|events| {
+                events
+                    .iter()
+                    .any(|event| event["type"] == "BartenderStakeChecked")
+            }) {
+                return Err("The original order already staked its remainder.".into());
+            }
+        }
+        let amount = receipt.signer_amount;
+        stake_limit(amount).map_err(|_| format!("This receipt paid {} GNS. GnoSwap requires the full amount to be positive whole GNS.", crate::intent::human_units(amount, self.market.decimals)))?;
+        let balance = self.balances(source.terms.signer.clone()).await?;
+        if balance.output < amount {
+            return Err(format!("The receipt paid {} GNS. The wallet now holds {} GNS, so it cannot stake the full receipt amount.", crate::intent::human_units(amount, self.market.decimals), crate::intent::human_units(balance.output, self.market.decimals)));
+        }
+        let staker = crate::intent::realm_address(STAKER);
+        let token_realm = GNS.strip_suffix(".GNS").expect("GNS path");
+        let allowance = format!(
+            "{token_realm}.Allowance(\"{}\",\"{staker}\")",
+            source.terms.signer
+        );
+        if gno_balance(&self.rpc.query("vm/qeval", &allowance).await?)? != 0 {
+            return Err(
+                "Clear the existing GnoSwap staking allowance before staking this receipt.".into(),
+            );
+        }
+        let mut terms = source.terms;
+        terms.stake_origin = Some(terms.nonce);
+        terms.nonce = Uuid::new_v4().simple().to_string();
+        terms.expires_at = now()? + crate::intent::EXPIRY_SECONDS;
+        terms.stake = Some(StakeTerms {
+            guard_realm,
+            amount,
+        });
+        self.prepare_review(terms, 0, false).await
     }
 
     pub async fn quote(&self, amount: u64) -> Result<u64, String> {
@@ -255,6 +395,9 @@ impl SwapPack {
             let hash = hash
                 .ok_or("Adena must report a transaction hash to confirm the staking position.")?;
             let tx = self.rpc.transaction(hash).await?;
+            if terms.stake_origin.is_some() {
+                stake::require_memo(terms, &tx)?;
+            }
             let result = tx
                 .pointer("/tx_result/ResponseBase")
                 .ok_or("Onyx did not report a transaction result.")?;
@@ -262,6 +405,14 @@ impl SwapPack {
                 return Err("Onyx rejected the staking transaction. Check the transaction in Adena and request a fresh quote.".into());
             }
             stake::verify_events(terms, &result["Events"])?;
+            if terms.stake_origin.is_some() {
+                return Ok(Some(Receipt {
+                    output: 0,
+                    recipient_amount: 0,
+                    signer_amount: 0,
+                    staked: Some(stake.amount),
+                }));
+            }
         }
         let query = format!(
             "{}.Receipt(\"{}\",\"{}\")",
@@ -277,6 +428,19 @@ impl SwapPack {
             }
         }
         Ok(None)
+    }
+}
+
+fn option_cost(review: Result<Review, String>) -> OptionStatus {
+    match review {
+        Ok(review) => match review.estimated_storage_ugnot {
+            Some(storage_ugnot) => OptionStatus::Eligible(PlanCost {
+                network_ugnot: review.estimated_fee_ugnot,
+                storage_ugnot,
+            }),
+            None => OptionStatus::Unavailable("The simulation did not report the cost.".into()),
+        },
+        Err(error) => OptionStatus::Unavailable(error),
     }
 }
 
