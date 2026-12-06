@@ -111,6 +111,7 @@ impl From<Message> for Widget {
                 } else {
                     "title"
                 }))
+                .color(theme.colors.heading)
                 .weight(700)
                 .size(theme.typography.font_size_xs),
                 Text::new(super::screen::wrappable(&message.text)).wrap(true),
@@ -120,6 +121,7 @@ impl From<Message> for Widget {
         let mut bubble = Container::new(content).padding_all(theme.spacing.m);
         if message.user {
             bubble = bubble
+                .bg(theme.colors.surface)
                 .border(theme.colors.border, 1.0)
                 .border_radius(theme.radii.medium);
         }

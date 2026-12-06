@@ -208,10 +208,10 @@ fn nav_button(page: Page, active: Page, label: &str, id: &str) -> Widget {
         child: Some(
             Text::new(tr(label))
                 .size(theme.typography.font_size_sm)
-                .color(theme.colors.text_primary)
                 .underline(active == page)
                 .into(),
         ),
+        text_color: (active == page).then_some(theme.colors.primary),
         on_press: Some(ctx.bind(Go(page), reduce!(go))),
         variant: ButtonVariant::Ghost,
         size: ComponentSize::Sm,

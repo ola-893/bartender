@@ -92,7 +92,7 @@
           "default":  { "background": "{color.light.primary}",       "color": "{color.light.on_primary}", "border": "none", "box_shadow": "0 1px 2px 0 rgba(10,13,18,0.05), inset 0 0 0 1px rgba(0,0,0,0.18)" },
           "hover":    { "background": "{color.light.primary_hover}" },
           "active":   { "background": "{color.light.primary_hover}" },
-          "focus":    { "box_shadow": "{elevation.focus}" },
+          "focus":    { "border": "2px solid {color.light.focus_ring}" },
           "disabled": { "background": "{color.light.surface_sunken}", "color": "{color.light.text_muted}", "box_shadow": "none", "cursor": "not-allowed" }
         },
         "secondary_color": {
@@ -117,7 +117,8 @@
         },
         "tertiary_gray": {
           "default":  { "background": "transparent", "color": "{color.light.text_secondary}", "border": "none" },
-          "hover":    { "background": "{color.light.surface_sunken}", "color": "{color.light.text_primary}" }
+          "hover":    { "background": "{color.light.surface_sunken}", "color": "{color.light.text_primary}" },
+          "focus":    { "border": "1px solid {color.light.focus_ring}" }
         },
         "link_color": {
           "default":  { "background": "transparent", "color": "{color.light.primary}",  "border": "none", "padding_x": "0", "height": "auto" },
