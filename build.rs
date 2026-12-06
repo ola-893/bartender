@@ -1,11 +1,15 @@
+use fission_design_system_codegen::{generate, Config};
+use std::path::PathBuf;
+
 fn main() {
     println!("cargo:rerun-if-changed=design/dsp.json");
     println!("cargo:rerun-if-changed=design/tokens.json");
-    fission_design_system_codegen::generate(fission_design_system_codegen::Config {
-        dsp_path: std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("design/dsp.json"),
-        out_file: "design.rs".into(),
-        type_name: "BartenderDesign".into(),
-        crate_path: "fission::theme".into(),
-    })
+    let design = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("design/dsp.json");
+    generate(
+        Config::new(design)
+            .out_file("design.rs")
+            .type_name("BartenderDesign")
+            .crate_path("fission::theme"),
+    )
     .expect("generate Bartender design system");
 }

@@ -105,6 +105,12 @@
           "hover":    { "background": "{color.light.surface_sunken}", "color": "{color.light.text_primary}" },
           "active":   { "background": "{color.light.surface_sunken}" }
         },
+        "outline": {
+          "default":  { "background": "transparent", "color": "{color.light.text_primary}", "border": "1px solid {color.light.border}" },
+          "hover":    { "background": "{color.light.surface_sunken}" },
+          "focus":    { "border": "1px solid {color.light.focus_ring}" },
+          "disabled": { "color": "{color.light.text_muted}" }
+        },
         "tertiary_color": {
           "default":  { "background": "transparent", "color": "{color.light.primary}",  "border": "none" },
           "hover":    { "background": "{color.light.primary_subtle}", "color": "{color.light.primary_hover}" }

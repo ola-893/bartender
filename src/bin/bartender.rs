@@ -5,7 +5,7 @@ mod server {
 
     use axum::{
         extract::{DefaultBodyLimit, Query, State},
-        http::{HeaderMap, StatusCode},
+        http::{header, HeaderMap, HeaderValue, StatusCode},
         response::IntoResponse,
         routing::{get, post},
         Json, Router,
@@ -15,7 +15,10 @@ mod server {
         local::{LocalModel, SwapPack},
     };
     use serde_json::json;
-    use tower_http::services::{ServeDir, ServeFile};
+    use tower_http::{
+        services::{ServeDir, ServeFile},
+        set_header::SetResponseHeaderLayer,
+    };
 
     #[derive(Clone)]
     struct App {
@@ -50,6 +53,10 @@ mod server {
             .layer(DefaultBodyLimit::max(16_384))
             .nest_service("/assets", ServeDir::new("assets"))
             .fallback_service(ServeDir::new(directory))
+            .layer(SetResponseHeaderLayer::if_not_present(
+                header::CACHE_CONTROL,
+                HeaderValue::from_static("no-cache"),
+            ))
             .with_state(app.clone());
         println!("Bartender is listening on {}", app.origin);
         axum::serve(listener, router).await?;
