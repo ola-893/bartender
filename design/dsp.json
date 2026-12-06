@@ -59,6 +59,7 @@
       { "name": "color.slate", "purpose": "Neutral ramp (matches Tailwind slate-*)." },
       { "name": "color.semantic", "purpose": "Status: success, warning, error, info." },
       { "name": "color.light", "purpose": "Semantic surface tokens for the light theme." },
+      { "name": "color.bartender", "purpose": "The Bartender brand palette." },
       { "name": "color.dark", "purpose": "Semantic surface tokens for the dark theme." },
       { "name": "typography", "purpose": "Inter (sans), serif fallback (Iowan/Palatino/Georgia), SF Mono (mono). UUI Display/Text scale." },
       { "name": "spacing", "purpose": "9-step scale: 0/4/8/16/24/32/48/64/96." },
@@ -333,6 +334,7 @@
       { "family": "Inter", "weight": 400, "style": "normal", "path": "fonts/Inter_24pt-Regular.ttf",  "format": "truetype" },
       { "family": "Inter", "weight": 500, "style": "normal", "path": "fonts/Inter_24pt-Medium.ttf",   "format": "truetype" },
       { "family": "Inter", "weight": 600, "style": "normal", "path": "fonts/Inter_24pt-SemiBold.ttf", "format": "truetype" },
+      { "family": "Instrument Serif", "weight": 400, "style": "normal", "path": "fonts/InstrumentSerif-Regular.ttf", "format": "truetype" },
       { "family": "Inter", "weight": 700, "style": "normal", "path": "fonts/Inter_24pt-Bold.ttf",     "format": "truetype" }
     ],
     "iconography": {

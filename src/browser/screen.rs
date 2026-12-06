@@ -1,54 +1,28 @@
+use fission::op::{AlignItems, Fill, FlexWrap, JustifyContent};
 use fission::prelude::*;
 
 use super::*;
-use crate::intent::{human_units, split, Review, INPUT_DECIMALS, LOCAL};
+use crate::intent::{human_units, split, Review, INPUT_DECIMALS};
 use crate::workflow::Stage;
 
-#[derive(Clone)]
-pub struct BartenderScreen;
+pub(super) struct OrderPanel {
+    pub width: f32,
+}
 
-impl From<BartenderScreen> for Widget {
-    fn from(_: BartenderScreen) -> Self {
+impl From<OrderPanel> for Widget {
+    fn from(panel: OrderPanel) -> Self {
         let (ctx, view) = fission::build::current::<AppState>();
-        ctx.register::<Started, _>(reduce!(started));
-        ctx.register::<MarketLoaded, _>(reduce!(market_loaded));
-        ctx.register::<MarketFailed, _>(reduce!(market_failed));
-        ctx.register::<WalletConnected, _>(reduce!(wallet_connected));
-        ctx.register::<WalletFailed, _>(reduce!(wallet_failed));
-        ctx.register::<Interpreted, _>(reduce!(interpreted));
-        ctx.register::<InterpretFailed, _>(reduce!(interpret_failed));
-        ctx.register::<Quoted, _>(reduce!(quoted));
-        ctx.register::<QuoteFailed, _>(reduce!(quote_failed));
-        ctx.register::<Exported, _>(reduce!(exported));
-        ctx.register::<ExportFailed, _>(reduce!(export_failed));
-        ctx.register::<WalletSubmitted, _>(reduce!(wallet_submitted));
-        ctx.register::<SignatureFailed, _>(reduce!(signature_failed));
-        ctx.register::<ReceiptChecked, _>(reduce!(receipt_checked));
-        ctx.register::<ConfirmationFailed, _>(reduce!(confirmation_failed));
         let state = view.state();
         let theme = &view.env().theme.tokens;
-        let viewport = web_sys::window()
-            .and_then(|window| window.inner_width().ok())
-            .and_then(|width| width.as_f64())
-            .unwrap_or(800.0) as f32;
-        let narrow = viewport < 560.0;
-        let margin = ((viewport - 728.0) / 2.0).max(if narrow { 16.0 } else { 36.0 });
-        let label = state
-            .market
-            .as_ref()
-            .map(|market| {
-                if market.chain == LOCAL {
-                    "local"
-                } else {
-                    "onyx"
-                }
-            })
-            .unwrap_or("network_loading");
         let body = match &state.stage {
             Stage::Draft => Widget::from(IntentForm),
             Stage::Interpreting => progress("interpreting"),
             Stage::Quoting => progress("quoting"),
-            Stage::Reviewing(review) => ReviewPanel(review.clone()).into(),
+            Stage::Reviewing(review) => ReviewPanel {
+                review: review.clone(),
+                width: panel.width,
+            }
+            .into(),
             Stage::Signing(_) => progress(if state.cli_mode {
                 "pending_export"
             } else {
@@ -142,69 +116,31 @@ impl From<BartenderScreen> for Widget {
             }
             .into(),
         };
-        Scroll {
-            width: Some(viewport),
-            child: Some(
-                Container::new(Column {
-                    gap: Some(theme.spacing.xl),
-                    children: widgets![
-                        Column {
-                            gap: Some(theme.spacing.s),
-                            children: widgets![
-                                Text::new(tr("title"))
-                                    .size(18.0)
-                                    .weight(700)
-                                    .color(theme.colors.primary),
-                                Text::new(tr(label))
-                                    .size(13.0)
-                                    .color(theme.colors.text_secondary)
-                            ],
-                            ..Default::default()
-                        },
-                        SemanticsRegion::new(Column {
-                            gap: Some(theme.spacing.s),
-                            children: widgets![
-                                Text::new(tr("hero"))
-                                    .size(if narrow { 34.0 } else { 52.0 })
-                                    .weight(700)
-                                    .color(theme.colors.heading),
-                                Text::new(tr("intro"))
-                                    .size(17.0)
-                                    .color(theme.colors.text_secondary),
-                            ],
-                            ..Default::default()
-                        })
-                        .label("Bartender"),
-                        Container::new(Column {
-                            gap: Some(theme.spacing.m),
-                            children: widgets![
-                                if let Some(error) = &state.error {
-                                    Text::new(error.clone())
-                                        .size(15.0)
-                                        .color(theme.colors.warning)
-                                        .into()
-                                } else {
-                                    Widget::from(Spacer::default())
-                                },
-                                body
-                            ],
-                            ..Default::default()
-                        })
-                        .bg(theme.colors.surface)
-                        .padding_all(if narrow { 18.0 } else { 32.0 })
-                        .border_radius(theme.radii.large),
-                    ],
-                    ..Default::default()
-                })
-                .width(viewport)
-                .bg(theme.colors.background)
-                .padding([margin, margin, if narrow { 16.0 } else { 36.0 }, 36.0])
-                .into(),
-            ),
-            flex_grow: 1.0,
-            ..Default::default()
+        let mut children = Vec::new();
+        if let Some(error) = &state.error {
+            children.push(
+                Text::new(error.clone())
+                    .size(theme.typography.body_medium_size)
+                    .color(theme.colors.warning)
+                    .into(),
+            );
         }
-        .into()
+        children.push(body);
+        let column = Column {
+            gap: Some(theme.spacing.m),
+            children,
+            ..Default::default()
+        };
+        if matches!(state.stage, Stage::Draft) {
+            column.into()
+        } else {
+            Container::new(column)
+                .bg(theme.colors.surface)
+                .border(theme.colors.border, 1.0)
+                .padding_all(theme.spacing.l)
+                .border_radius(theme.radii.large)
+                .into()
+        }
     }
 }
 
@@ -215,90 +151,89 @@ impl From<IntentForm> for Widget {
         let (ctx, view) = fission::build::current::<AppState>();
         let state = view.state();
         let theme = &view.env().theme.tokens;
-        let token = state
-            .market
-            .as_ref()
-            .map(|market| market.symbol.as_str())
-            .unwrap_or("GNS");
+        let has_request = !state.text.trim().is_empty();
+        let disabled = state.market.is_none() || !has_request;
+        let connected = tavern::signer(state).is_some();
+        let (label, submit) = if connected {
+            ("prepare", ctx.bind(Prepare, reduce!(prepare)))
+        } else {
+            (
+                if has_request {
+                    "connect_to_quote"
+                } else {
+                    "prepare"
+                },
+                ctx.bind(tavern::Go(tavern::Page::Cellar), reduce!(tavern::go)),
+            )
+        };
+        let quote = Button {
+            child: Some(Text::new(tr(label)).into()),
+            on_press: Some(submit),
+            disabled,
+            size: ComponentSize::Sm,
+            variant: if disabled {
+                ButtonVariant::Outline
+            } else {
+                ButtonVariant::Filled
+            },
+            ..Default::default()
+        }
+        .semantics_identifier("bartender.prepare");
+        let field = TextInput {
+            id: Some(WidgetId::explicit("bartender.request")),
+            semantics_identifier: Some("bartender.request".into()),
+            value: state.text.clone(),
+            placeholder: Some(tr("request")),
+            on_input: Some(ctx.bind(EditIntent, reduce!(edit_intent))),
+            multiline: true,
+            height: Some(74.0),
+            borderless: true,
+            padding: Some([
+                theme.spacing.s,
+                theme.spacing.s,
+                theme.spacing.xs,
+                theme.spacing.xs,
+            ]),
+            font_size: Some(theme.typography.body_large_size),
+            text_color: Some(theme.colors.text_primary),
+            placeholder_color: Some(theme.colors.text_secondary),
+            cursor_color: Some(theme.colors.focus_ring),
+            selection_text_color: Some(theme.colors.on_primary),
+            selection_color: Some(theme.colors.primary),
+            ..Default::default()
+        };
+        let composer = Container::new(Column {
+            gap: Some(theme.spacing.xs),
+            children: widgets![
+                field,
+                Row {
+                    justify_content: JustifyContent::End,
+                    children: widgets![quote],
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        })
+        .padding_all(theme.spacing.m)
+        .bg(theme.colors.surface)
+        .border(theme.colors.border, 1.0)
+        .border_radius(theme.radii.large);
         Column {
             gap: Some(theme.spacing.m),
             children: widgets![
-                TextInput {
-                    id: Some(WidgetId::explicit("bartender.request")),
-                    semantics_identifier: Some("bartender.request".into()),
-                    label: Some(tr("request")),
-                    value: state.text.clone(),
-                    placeholder: Some(TextContent::Literal(
-                        translated(view.env(), "example").replace("{token}", token)
-                    )),
-                    on_input: Some(ctx.bind(EditIntent, reduce!(edit_intent))),
-                    multiline: true,
-                    height: Some(136.0),
+                composer,
+                Row {
+                    gap: Some(theme.spacing.xs),
+                    wrap: FlexWrap::Wrap,
+                    justify_content: JustifyContent::Center,
+                    children: widgets![
+                        prompt_chip("prompt_split", "prompt-split", tavern::Prompt::Split),
+                        prompt_chip("prompt_small", "prompt-small", tavern::Prompt::Small),
+                        prompt_chip("prompt_half", "prompt-half", tavern::Prompt::Half),
+                        super::cellar::Keg,
+                    ],
                     ..Default::default()
                 },
-                Text::new(tr("hint"))
-                    .size(13.0)
-                    .color(theme.colors.text_secondary),
-                if let Some(account) = &state.account {
-                    Widget::from(TermLine("signer", account.address.clone()))
-                } else {
-                    Widget::from(Spacer::default())
-                },
-                if state.cli_mode {
-                    Widget::from(TextInput {
-                        id: Some(WidgetId::explicit("bartender.cli-address")),
-                        semantics_identifier: Some("bartender.cli-address".into()),
-                        label: Some(tr("cli_address")),
-                        value: state.cli_address.clone(),
-                        on_input: Some(ctx.bind(EditSigner, reduce!(edit_signer))),
-                        ..Default::default()
-                    })
-                } else {
-                    Widget::from(Spacer::default())
-                },
-                if state.cli_mode || state.account.is_some() {
-                    action(
-                        "prepare",
-                        "prepare",
-                        ctx.bind(Prepare, reduce!(prepare)),
-                        state.market.is_none() || state.text.trim().is_empty(),
-                        false,
-                    )
-                } else {
-                    action(
-                        if state.connecting {
-                            "connecting"
-                        } else {
-                            "connect"
-                        },
-                        "connect",
-                        ctx.bind(Connect, reduce!(connect)),
-                        state.connecting || state.market.is_none(),
-                        false,
-                    )
-                },
-                if state.account.is_some() {
-                    action(
-                        "connect",
-                        "reconnect",
-                        ctx.bind(Connect, reduce!(connect)),
-                        state.connecting,
-                        true,
-                    )
-                } else {
-                    Widget::from(Spacer::default())
-                },
-                action(
-                    if state.cli_mode {
-                        "use_adena"
-                    } else {
-                        "use_cli"
-                    },
-                    "wallet-mode",
-                    ctx.bind(SelectCli, reduce!(select_cli)),
-                    state.connecting,
-                    true
-                )
             ],
             ..Default::default()
         }
@@ -306,13 +241,86 @@ impl From<IntentForm> for Widget {
     }
 }
 
-struct ReviewPanel(Review);
+fn prompt_chip(label: &str, id: &str, prompt: tavern::Prompt) -> Widget {
+    let (ctx, view) = fission::build::current::<AppState>();
+    Button {
+        child: Some(Text::new(tr(label)).into()),
+        on_press: Some(ctx.bind(tavern::ChoosePrompt(prompt), reduce!(tavern::choose_prompt))),
+        disabled: view.state().market.is_none(),
+        variant: ButtonVariant::Outline,
+        size: ComponentSize::Sm,
+        ..Default::default()
+    }
+    .semantics_identifier(format!("bartender.{id}"))
+    .into()
+}
+
+pub(super) fn signer_field() -> Widget {
+    let (ctx, view) = fission::build::current::<AppState>();
+    let colors = &view.env().theme.tokens.colors;
+    TextInput {
+        id: Some(WidgetId::explicit("bartender.cli-address")),
+        background_fill: Some(Fill::Solid(colors.surface)),
+        border_color: Some(colors.border),
+        focus_border_color: Some(colors.focus_ring),
+        selection_color: Some(colors.primary),
+        selection_text_color: Some(colors.on_primary),
+        semantics_identifier: Some("bartender.cli-address".into()),
+        label: Some(tr("cli_address")),
+        value: view.state().cli_address.clone(),
+        on_input: Some(ctx.bind(EditSigner, reduce!(edit_signer))),
+        ..Default::default()
+    }
+    .into()
+}
+
+pub(super) fn wallet_actions() -> Widget {
+    let (ctx, view) = fission::build::current::<AppState>();
+    let state = view.state();
+    Row {
+        gap: Some(view.env().theme.tokens.spacing.s),
+        wrap: fission::op::FlexWrap::Wrap,
+        children: widgets![
+            action(
+                if state.connecting {
+                    "connecting"
+                } else {
+                    "connect"
+                },
+                "connect",
+                ctx.bind(Connect, reduce!(connect)),
+                state.connecting || state.market.is_none(),
+                false
+            ),
+            action(
+                "use_cli",
+                "wallet-mode",
+                ctx.bind(SelectCli, reduce!(select_cli)),
+                state.connecting,
+                true
+            )
+        ],
+        ..Default::default()
+    }
+    .into()
+}
+
+pub(super) const DISPLAY_FAMILY: &str = "Instrument Serif";
+
+pub(super) fn empty() -> Widget {
+    Widget::from(Spacer::default())
+}
+
+struct ReviewPanel {
+    review: Review,
+    width: f32,
+}
 
 impl From<ReviewPanel> for Widget {
     fn from(panel: ReviewPanel) -> Self {
         let (ctx, view) = fission::build::current::<AppState>();
         let theme = &view.env().theme.tokens;
-        let review = panel.0;
+        let review = panel.review;
         let terms = review.terms;
         let estimate = review.estimated_output;
         let share = split(estimate, terms.split_bps);
@@ -326,52 +334,78 @@ impl From<ReviewPanel> for Widget {
         let date = js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(
             terms.expires_at as f64 * 1000.0,
         ));
+        let term_width = (panel.width - 2.0 * theme.spacing.l - theme.spacing.m) / 2.0;
+        let terms_grid = |left: TermLine, right: TermLine| Row {
+            align_items: AlignItems::Start,
+            gap: Some(theme.spacing.m),
+            children: widgets![
+                Container::new(left).width(term_width),
+                Container::new(right).width(term_width),
+            ],
+            ..Default::default()
+        };
+        let rule = || {
+            Container::new(Spacer::default())
+                .height(1.0)
+                .bg(theme.colors.divider)
+        };
         Column {
             gap: Some(theme.spacing.m),
             children: widgets![
                 Text::new(tr("review"))
-                    .size(26.0)
-                    .weight(700)
+                    .size(theme.typography.heading1_size)
+                    .family(DISPLAY_FAMILY)
                     .color(theme.colors.heading),
-                TermLine(
-                    "pay",
-                    format!("{} GNOT", human_units(terms.input_amount, INPUT_DECIMALS))
+                terms_grid(
+                    TermLine(
+                        "pay",
+                        format!("{} GNOT", human_units(terms.input_amount, INPUT_DECIMALS)),
+                    ),
+                    TermLine("estimate", token(estimate)),
                 ),
-                TermLine("estimate", token(estimate)),
-                TermLine("minimum", token(terms.minimum_output)),
-                TermLine(
-                    "share",
-                    format!(
-                        "{}% ({} bps) · {}",
-                        human_units(terms.split_bps, 2),
-                        terms.split_bps,
-                        token(share)
-                    )
+                terms_grid(
+                    TermLine("minimum", token(terms.minimum_output)),
+                    TermLine(
+                        "fee",
+                        format!(
+                            "{} GNOT",
+                            human_units(review.estimated_fee_ugnot, INPUT_DECIMALS)
+                        ),
+                    ),
                 ),
-                TermLine("keep", token(estimate - share)),
+                if view.state().cli_mode {
+                    TermLine("gas_limit", review.gas_wanted.to_string()).into()
+                } else {
+                    empty()
+                },
+                rule(),
+                terms_grid(
+                    TermLine(
+                        "share",
+                        format!("{}% · {}", human_units(terms.split_bps, 2), token(share)),
+                    ),
+                    TermLine("keep", token(estimate - share)),
+                ),
                 TermLine("recipient", terms.recipient),
                 TermLine("signer", terms.signer),
-                TermLine("network", terms.chain),
-                TermLine(
-                    "pool",
-                    format!("{}%", human_units(u64::from(terms.fee_tier), 4))
+                rule(),
+                terms_grid(
+                    TermLine("network", terms.chain),
+                    TermLine(
+                        "pool",
+                        format!("{}%", human_units(u64::from(terms.fee_tier), 4)),
+                    ),
                 ),
                 TermLine("input", terms.input_path),
                 TermLine("output", terms.output_path),
+                TermLine("realm", terms.realm),
                 TermLine(
                     "expires",
                     date.to_iso_string()
                         .as_string()
                         .unwrap_or_else(|| terms.expires_at.to_string())
                 ),
-                TermLine(
-                    "fee",
-                    format!(
-                        "{} GNOT",
-                        human_units(review.estimated_fee_ugnot, INPUT_DECIMALS)
-                    )
-                ),
-                TermLine("realm", terms.realm),
+                TermLine("bouncer", translated(view.env(), "bouncer_checks")),
                 Text::new(tr(if view.state().cli_mode {
                     "review_cli_help"
                 } else {
@@ -379,18 +413,26 @@ impl From<ReviewPanel> for Widget {
                 }))
                 .size(14.0)
                 .color(theme.colors.text_secondary),
-                action(
-                    if view.state().cli_mode {
-                        "export"
-                    } else {
-                        "sign"
-                    },
-                    "sign",
-                    ctx.bind(Sign, reduce!(sign)),
-                    false,
-                    false
-                ),
-                action("edit", "edit", ctx.bind(Edit, reduce!(edit)), false, true)
+                Row {
+                    gap: Some(theme.spacing.s),
+                    justify_content: JustifyContent::End,
+                    wrap: FlexWrap::Wrap,
+                    children: widgets![
+                        action("edit", "edit", ctx.bind(Edit, reduce!(edit)), false, true),
+                        action(
+                            if view.state().cli_mode {
+                                "export"
+                            } else {
+                                "sign"
+                            },
+                            "sign",
+                            ctx.bind(Sign, reduce!(sign)),
+                            false,
+                            false
+                        ),
+                    ],
+                    ..Default::default()
+                }
             ],
             ..Default::default()
         }
@@ -398,7 +440,7 @@ impl From<ReviewPanel> for Widget {
     }
 }
 
-struct TermLine(&'static str, String);
+pub(super) struct TermLine(pub(super) &'static str, pub(super) String);
 
 impl From<TermLine> for Widget {
     fn from(line: TermLine) -> Self {
@@ -408,6 +450,7 @@ impl From<TermLine> for Widget {
             gap: Some(view.env().theme.tokens.spacing.xs),
             children: widgets![
                 Text::new(tr(line.0))
+                    .wrap(true)
                     .size(13.0)
                     .color(colors.text_secondary),
                 Text::new(wrappable(&line.1))
@@ -421,7 +464,7 @@ impl From<TermLine> for Widget {
     }
 }
 
-fn wrappable(value: &str) -> String {
+pub(super) fn wrappable(value: &str) -> String {
     let mut run = 0;
     let mut visible = String::with_capacity(value.len());
     for ch in value.chars() {
@@ -437,15 +480,15 @@ fn wrappable(value: &str) -> String {
     visible
 }
 
-fn tr(key: &str) -> TextContent {
+pub(super) fn tr(key: &str) -> TextContent {
     TextContent::Key(key.into())
 }
 
-fn translated(env: &Env, key: &str) -> String {
+pub(super) fn translated(env: &Env, key: &str) -> String {
     env.i18n.get(&env.locale, key).unwrap_or(key).to_owned()
 }
 
-fn action(
+pub(super) fn action(
     label: &str,
     id: &str,
     on_press: ActionEnvelope,

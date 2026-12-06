@@ -1,4 +1,10 @@
+mod activity;
+mod cellar;
+mod history;
+mod landing_art;
 mod screen;
+mod shell;
+mod tavern;
 mod wallet;
 
 use fission::i18n::{Locale, TranslationBundle};
@@ -9,10 +15,12 @@ use serde::{de::DeserializeOwned, Serialize};
 use std::collections::HashMap;
 
 use crate::intent::{
-    ConfirmRequest, InterpretRequest, Market, QuoteRequest, Receipt, Review, Terms,
+    ConfirmRequest, InterpretRequest, KegQuote, Market, QuoteRequest, Receipt, Review, Terms,
+    WalletBalances,
 };
 use crate::workflow::Stage;
-use screen::BartenderScreen;
+use shell::BartenderScreen;
+use tavern::{LedgerFilter, Read};
 use wallet::Account;
 
 include!(concat!(env!("OUT_DIR"), "/design.rs"));
@@ -29,6 +37,14 @@ pub struct AppState {
     error: Option<String>,
     connecting: bool,
     checking: bool,
+    history: Vec<history::Entry>,
+    history_error: Option<String>,
+    filter: LedgerFilter,
+    expanded_receipt: Option<String>,
+    keg: Read<KegQuote>,
+    balances: Read<WalletBalances>,
+    balance_address: Option<String>,
+    balance_request: u64,
 }
 
 impl GlobalState for AppState {}
@@ -53,6 +69,15 @@ job!(QuoteSwap, QUOTE, QuoteRequest, Review);
 job!(RequestSignature, SIGN, Terms, Option<String>);
 job!(ReadConfirmation, CONFIRM, ConfirmRequest, Option<Receipt>);
 job!(ExportTransaction, EXPORT, Review, ());
+job!(LoadHistory, LOAD_HISTORY, (), Vec<history::Entry>);
+job!(SaveHistory, SAVE_HISTORY, history::Entry, ());
+job!(InspectKeg, KEG, (), KegQuote);
+job!(
+    ReadBalances,
+    BALANCES,
+    (u64, String),
+    (u64, String, Result<WalletBalances, String>)
+);
 
 #[fission_reducer(Started)]
 fn started(_: &mut AppState, ctx: &mut ReducerContext<AppState>) {
@@ -60,6 +85,10 @@ fn started(_: &mut AppState, ctx: &mut ReducerContext<AppState>) {
         .app(MARKET, ())
         .on_ok(MarketLoaded.into())
         .on_err(MarketFailed.into());
+    ctx.effects
+        .app(LOAD_HISTORY, ())
+        .on_ok(tavern::HistoryLoaded.into())
+        .on_err(tavern::HistoryFailed.into());
 }
 
 #[fission_reducer(MarketLoaded)]
@@ -120,6 +149,7 @@ fn wallet_connected(state: &mut AppState, ctx: &mut ReducerContext<AppState>) {
         }
     }
     state.account = Some(account);
+    tavern::load_balances(state, ctx);
 }
 
 #[fission_reducer(WalletFailed)]
@@ -310,6 +340,25 @@ fn receipt_checked(state: &mut AppState, ctx: &mut ReducerContext<AppState>) {
         (&state.stage, ctx.input.job_ok(CONFIRM))
     {
         if let Some(receipt) = result {
+            let entry = history::Entry {
+                terms: review.terms.clone(),
+                receipt: receipt.clone(),
+                observed_at: now(),
+                hash: hash.clone(),
+            };
+            if !state
+                .history
+                .iter()
+                .any(|current| current.key() == entry.key())
+            {
+                state.history.push(entry.clone());
+                history::sort(&mut state.history);
+                ctx.effects
+                    .app(SAVE_HISTORY, entry)
+                    .on_err(tavern::HistorySaveFailed.into());
+            }
+            state.balances = Read::Idle;
+            state.balance_address = None;
             state.stage = Stage::Confirmed {
                 receipt,
                 hash: hash.clone(),
@@ -365,6 +414,14 @@ async fn decode<T: DeserializeOwned>(response: gloo_net::http::Response) -> Resu
         .map_err(|_| "Bartender returned invalid data.".into())
 }
 
+async fn get<T: DeserializeOwned>(path: &str) -> Result<T, String> {
+    let response = Request::get(path)
+        .send()
+        .await
+        .map_err(|_| "Cannot reach the local Bartender server.")?;
+    decode(response).await
+}
+
 async fn post<T: DeserializeOwned>(path: &str, payload: &impl Serialize) -> Result<T, String> {
     let request = Request::post(path)
         .json(payload)
@@ -400,6 +457,16 @@ pub fn run() -> Result<(), wasm_bindgen::JsValue> {
                     .await
                     .map_err(|_| "Start the local Bartender server.")?;
                 decode(response).await
+            });
+            jobs.register_job(LOAD_HISTORY, |(), _| async { history::load() });
+            jobs.register_job(
+                SAVE_HISTORY,
+                |entry, _| async move { history::save(&entry) },
+            );
+            jobs.register_job(KEG, |(), _| async { get("/api/keg").await });
+            jobs.register_job(BALANCES, |(request, address), _| async move {
+                let result = get(&format!("/api/cellar?address={address}")).await;
+                Ok((request, address, result))
             });
             jobs.register_job(WALLET, |(), _| wallet::connect());
             jobs.register_job(INTERPRET, |request, _| async move {

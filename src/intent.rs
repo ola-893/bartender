@@ -59,6 +59,7 @@ pub struct Review {
     pub terms: Terms,
     pub estimated_output: u64,
     pub estimated_fee_ugnot: u64,
+    pub gas_wanted: u64,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -70,6 +71,22 @@ pub struct InterpretRequest {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct ConfirmRequest {
     pub terms: Terms,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct WalletBalances {
+    pub chain: String,
+    pub address: String,
+    pub gnot: u64,
+    pub wrapped: u64,
+    pub output: u64,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct KegQuote {
+    pub chain: String,
+    pub input: u64,
+    pub output: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -321,9 +338,11 @@ impl Terms {
             "memo": format!("Bartender {}", self.nonce)
         })
     }
+}
 
-    pub fn unsigned_amino(&self, fee_ugnot: u64) -> serde_json::Value {
-        let wallet = self.wallet_message();
+impl Review {
+    pub fn unsigned_amino(&self) -> serde_json::Value {
+        let wallet = self.terms.wallet_message();
         let messages: Vec<_> = wallet["messages"]
             .as_array()
             .expect("constructed messages")
@@ -336,7 +355,8 @@ impl Terms {
             .collect();
         serde_json::json!({
             "msg": messages, "fee": {
-                "gas_wanted": "50000000", "gas_fee": format!("{fee_ugnot}{INPUT_DENOM}")
+                "gas_wanted": self.gas_wanted.to_string(),
+                "gas_fee": format!("{}{INPUT_DENOM}", self.estimated_fee_ugnot)
             },
             "signatures": null, "memo": wallet["memo"]
         })

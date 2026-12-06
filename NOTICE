@@ -15,3 +15,7 @@ Fission
 Inter
 - design/fonts contains unmodified Inter fonts with the SIL Open Font
   License and upstream copyright in design/fonts/OFL.txt.
+
+Instrument Serif
+- design/fonts/InstrumentSerif-Regular.ttf is distributed with the upstream
+  SIL Open Font License in design/fonts/InstrumentSerif-OFL.txt.

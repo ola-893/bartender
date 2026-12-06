@@ -75,7 +75,8 @@ fn signing_requires_a_current_review_and_serializes_its_exact_terms() {
     let review = Review {
         terms: terms.clone(),
         estimated_output: 30_000_003,
-        estimated_fee_ugnot: 500_000,
+        estimated_fee_ugnot: 180_000,
+        gas_wanted: 180_000_000,
     };
     let mut stage = Stage::Reviewing(review);
     assert!(stage.begin_signing(terms.expires_at).is_err());
@@ -89,6 +90,10 @@ fn signing_requires_a_current_review_and_serializes_its_exact_terms() {
     );
     assert_eq!(tx["messages"][2]["value"]["args"][5], "24000000");
     assert_eq!(tx["messages"][2]["value"]["args"][6], "2000");
+    let unsigned = reviewed.unsigned_amino();
+    assert_eq!(unsigned["fee"]["gas_fee"], "180000ugnot");
+    assert_eq!(unsigned["fee"]["gas_wanted"], "180000000");
+    assert_eq!(unsigned["msg"][2]["args"], serde_json::json!(terms.args()));
 }
 
 #[test]

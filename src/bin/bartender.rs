@@ -4,7 +4,7 @@ mod server {
     use std::path::PathBuf;
 
     use axum::{
-        extract::{DefaultBodyLimit, State},
+        extract::{DefaultBodyLimit, Query, State},
         http::{HeaderMap, StatusCode},
         response::IntoResponse,
         routing::{get, post},
@@ -15,7 +15,7 @@ mod server {
         local::{LocalModel, SwapPack},
     };
     use serde_json::json;
-    use tower_http::services::ServeDir;
+    use tower_http::services::{ServeDir, ServeFile};
 
     #[derive(Clone)]
     struct App {
@@ -40,6 +40,10 @@ mod server {
         let directory = PathBuf::from(read("BARTENDER_WEB_DIR", "platforms/web"));
         let router = Router::new()
             .route("/api/market", get(market))
+            .route("/api/keg", get(keg))
+            .route("/api/cellar", get(cellar))
+            .route_service("/chalkboard", ServeFile::new(directory.join("index.html")))
+            .route_service("/cellar", ServeFile::new(directory.join("index.html")))
             .route("/api/interpret", post(interpret))
             .route("/api/quote", post(quote))
             .route("/api/confirm", post(confirm))
@@ -61,6 +65,35 @@ mod server {
             return error.into_response();
         }
         Json(app.pack.market().clone()).into_response()
+    }
+
+    #[derive(serde::Deserialize)]
+    struct CellarQuery {
+        address: String,
+    }
+
+    async fn cellar(
+        State(app): State<App>,
+        headers: HeaderMap,
+        Query(query): Query<CellarQuery>,
+    ) -> impl IntoResponse {
+        if let Err(error) = same_host(&app, &headers, false) {
+            return error.into_response();
+        }
+        match app.pack.balances(query.address).await {
+            Ok(balances) => Json(balances).into_response(),
+            Err(error) => invalid(error),
+        }
+    }
+
+    async fn keg(State(app): State<App>, headers: HeaderMap) -> impl IntoResponse {
+        if let Err(error) = same_host(&app, &headers, false) {
+            return error.into_response();
+        }
+        match app.pack.keg().await {
+            Ok(quote) => Json(quote).into_response(),
+            Err(error) => invalid(error),
+        }
     }
 
     async fn interpret(

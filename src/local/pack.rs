@@ -1,8 +1,8 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::intent::{
-    split, valid_address, valid_nonce, Draft, InterpretRequest, Market, Receipt, Review, Terms,
-    GNS, LOCAL, LOCAL_REALM, ONYX, ROUTER, WRAPPED,
+    split, valid_address, valid_nonce, Draft, InterpretRequest, KegQuote, Market, Receipt, Review,
+    Terms, WalletBalances, GNS, LOCAL, LOCAL_REALM, ONYX, ROUTER, WRAPPED, WRAP_REALM,
 };
 use uuid::Uuid;
 
@@ -12,14 +12,15 @@ use super::ChainRpc;
 pub struct SwapPack {
     market: Market,
     rpc: ChainRpc,
+    gas_wanted: u64,
 }
 
 impl SwapPack {
     pub fn from_env() -> anyhow::Result<Self> {
         let chain = std::env::var("BARTENDER_CHAIN").unwrap_or_else(|_| ONYX.into());
-        let (default_rpc, realm, symbol) = match chain.as_str() {
-            LOCAL => ("http://127.0.0.1:27657", LOCAL_REALM, "Token X"),
-            ONYX => ("https://rpc.onyx.testnets.gno.land", "", "GNS"),
+        let (default_rpc, realm, symbol, default_gas_wanted) = match chain.as_str() {
+            LOCAL => ("http://127.0.0.1:27657", LOCAL_REALM, "Token X", 50_000_000),
+            ONYX => ("https://rpc.onyx.testnets.gno.land", "", "GNS", 180_000_000),
             _ => anyhow::bail!("Only {ONYX} and {LOCAL} are supported."),
         };
         let realm = std::env::var("BARTENDER_REALM").unwrap_or_else(|_| realm.into());
@@ -37,7 +38,15 @@ impl SwapPack {
                 "Local fixtures require a loopback RPC"
             );
         }
+        let gas_wanted: u64 = std::env::var("BARTENDER_GAS_WANTED")
+            .unwrap_or_else(|_| default_gas_wanted.to_string())
+            .parse()?;
+        anyhow::ensure!(
+            (1..=i64::MAX as u64).contains(&gas_wanted),
+            "BARTENDER_GAS_WANTED must be a positive signed 64-bit gas limit"
+        );
         Ok(Self {
+            gas_wanted,
             rpc: ChainRpc::new(&origin, chain.clone())?,
             market: Market {
                 chain,
@@ -56,6 +65,47 @@ impl SwapPack {
 
     pub fn market(&self) -> &Market {
         &self.market
+    }
+
+    pub async fn keg(&self) -> Result<KegQuote, String> {
+        self.rpc.require_chain().await?;
+        let input = 1_000_000;
+        Ok(KegQuote {
+            chain: self.market.chain.clone(),
+            input,
+            output: self.quote(input).await?,
+        })
+    }
+
+    pub async fn balances(&self, address: String) -> Result<WalletBalances, String> {
+        if !valid_address(&address) {
+            return Err("Enter a valid public Gno wallet address.".into());
+        }
+        self.rpc.require_chain().await?;
+        let bank = format!("bank/balances/{address}");
+        let wrapped = format!("{WRAP_REALM}.BalanceOf(\"{address}\")");
+        let output = format!("gno.land/r/gnoswap/gns.BalanceOf(\"{address}\")");
+        let (bank, wrapped, output) = tokio::try_join!(
+            self.rpc.query(&bank, ""),
+            self.rpc.query("vm/qeval", &wrapped),
+            self.rpc.query("vm/qeval", &output),
+        )?;
+        let bank: String = serde_json::from_str(&bank)
+            .map_err(|_| "Invalid native balance data returned by the node.")?;
+        Ok(WalletBalances {
+            chain: self.market.chain.clone(),
+            address,
+            gnot: bank
+                .trim()
+                .split(',')
+                .find_map(|coin| coin.trim().strip_suffix("ugnot"))
+                .map(str::parse)
+                .transpose()
+                .map_err(|_| "Invalid native GNOT balance returned by the node.")?
+                .unwrap_or(0),
+            wrapped: gno_balance(&wrapped)?,
+            output: gno_balance(&output)?,
+        })
     }
 
     pub async fn review(&self, draft: Draft, request: &InterpretRequest) -> Result<Review, String> {
@@ -85,6 +135,7 @@ impl SwapPack {
             terms,
             estimated_output,
             estimated_fee_ugnot: self.market.fee_estimate_ugnot,
+            gas_wanted: self.gas_wanted,
         })
     }
 
@@ -211,6 +262,15 @@ fn receipt_from_query(terms: &Terms, response: &str) -> Result<Option<Receipt>, 
         recipient_amount: *sent,
         signer_amount: *kept,
     }))
+}
+
+fn gno_balance(response: &str) -> Result<u64, String> {
+    response
+        .trim()
+        .strip_prefix('(')
+        .and_then(|value| value.strip_suffix(" int64)"))
+        .and_then(|value| value.parse().ok())
+        .ok_or_else(|| "Invalid token balance returned by the node.".into())
 }
 
 fn gno_string(line: &str) -> Option<&str> {

@@ -59,7 +59,7 @@ impl LocalModel {
             "max_tokens": 500,
             "messages": [
                 {"role":"system", "content": concat!(
-                    "Extract terms for one exact-input DeFi swap with one percentage split. ",
+                    "Extract terms for one exact-input DeFi swap with one percentage split. Bartender calls swaps barters and pools kegs. ",
                     "Return JSON fields input_token, input_amount, output_token, minimum_output, split_percent, recipient, unsupported. ",
                     "Copy token symbols or full token paths, and the literal g1 recipient if present. ",
                     "Use plain decimal strings for amounts and percentage, e.g. \"10\", \"24\", \"20\". ",

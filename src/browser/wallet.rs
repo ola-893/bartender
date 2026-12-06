@@ -101,7 +101,7 @@ pub fn export(review: crate::intent::Review) -> Result<(), String> {
         "Could not download the reviewed transaction. Check browser download permissions."
             .to_owned()
     };
-    let tx = review.terms.unsigned_amino(review.estimated_fee_ugnot);
+    let tx = review.unsigned_amino();
     let json = serde_json::to_string_pretty(&tx).map_err(|_| failed())?;
     let uri = format!(
         "data:application/json;charset=utf-8,{}",
