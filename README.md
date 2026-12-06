@@ -75,6 +75,18 @@ Return to Bartender and choose **Check settlement** if needed. The browser shows
 
 The configured market is GnoSwap’s 0.30% pool `gno.land/r/gnoland/wugnot.wugnot:gno.land/r/gnoswap/gns.GNS:3000`. GNS has six decimals. Use **GNS** or its full token key in the prompt. A generic “Token X” on Onyx prompts clarification instead of picking an asset.
 
+### See what you can do with the remainder
+
+In a swap-and-send order, ask “What can I do with the rest?” or select **Remainder options** on the review screen. Bartender subtracts the recipient’s rounded-down payment from the live quote in integer base units. It simulates the eligible full orders and shows the network fee separately from the storage deposit. **Keep the GNS** leaves the remainder available to spend. **Stake with GnoSwap** needs at least 1 GNS and the entire remainder must be a whole number of GNS. The signer gets non-transferable xGNS and can claim their GNS after undelegating and waiting through the seven-day lockup. [GnoSwap xGNS terms](https://docs.gnoswap.io/gnoswap-token/xgns)
+
+Selecting an option replaces the previous review. Bartender gets a fresh quote and simulates the selected order before opening approval. If the remainder changes and staking becomes unavailable, Bartender shows the new amount and returns to the options. The input and payment percentage remain as entered.
+
+After a **Keep** settlement, expand its **Chalkboard** receipt and choose **Stake the GNS from this receipt** if the actual payout was a whole GNS amount. Bartender reads the original on-chain receipt, checks the same wallet’s current liquid GNS balance, and opens a separate stake-only review. Adena asks for a new approval. The new transaction contains only GNS approval and delegation. The original receipt remains a record of what the signer received at settlement.
+
+On December 6, 2026, live Onyx verification found a **1.914171 GNS** fractional remainder, an eligible **1 GNS** remainder, and a refreshed **0.999942 GNS** remainder that made the earlier staking selection unavailable. In Chrome, **Keep the GNS** used a fresh review and settled with Adena. It swapped **0.261159 test GNOT** for **1.110987 GNS**, paid **0.110987 GNS**, and kept **1 GNS**. The source receipt was `0bd471cf1eb34e61be01317d6df9d66b` in block `1667987`. [Confirmed Keep transaction](https://rpc.onyx.testnets.gno.land/tx?hash=0x5CE610BA06A18BE3A840E16DAA2B6C5FFDBF29F6D23F7887BB0D0E1256C5E2C8)
+
+From that Chalkboard receipt, Bartender verified the signer’s live **1.723270 GNS** balance, then simulated and reviewed a **1 GNS → 1 xGNS** stake. Adena confirmed it in a separate transaction in block `1668063`. The actual network fee was **0.065532 test GNOT** and the net storage deposit was **0.4558 test GNOT**. The signer’s liquid GNS fell to **0.723270** and their xGNS increased from **1** to **2**. The Chalkboard kept both entries and linked the stake to the original order ID. On another request from the same receipt, Bartender rejected the stake because the live GNS balance was too low. [Confirmed stake-only transaction](https://rpc.onyx.testnets.gno.land/tx?hash=0x1BF87F244649FD3F175CC5872D8AEDD0D796F64BFC494CBC87B41A2DAC51FE93)
+
 ### Swap, send, and stake
 
 Bartender can draft a plan with three actions. **Swap** produces the actual GNS output, **Send** uses that output to calculate the recipient’s share, and **Stake** uses the remainder for the signer. GnoSwap requires a positive whole number of GNS and mints an equal amount of xGNS to the caller. Bartender rejects fractional remainders and aborts the entire batch if the amount changes between review and execution. The signer has to make the last call directly through Adena so the position belongs to their wallet.
