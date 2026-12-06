@@ -1,4 +1,4 @@
-use fission::op::{AlignItems, JustifyContent};
+use fission::op::{AlignItems, JustifyContent, TextAlign};
 use fission::prelude::*;
 use fission::widgets::Router;
 
@@ -48,7 +48,7 @@ impl From<BartenderScreen> for Widget {
         let content_width = (width - 2.0 * margin).min(656.0);
         let narrow = width < 560.0;
         let order_offset =
-            (height * if narrow { 0.06 } else { 0.115 }).clamp(theme.spacing.l, 110.0);
+            (height * if narrow { 0.025 } else { 0.065 }).clamp(theme.spacing.m, 72.0);
         let conversation_height = (height
             - theme.spacing.l
             - theme.spacing.xl
@@ -240,18 +240,47 @@ impl From<OrderPage> for Widget {
                 Some(_) => "onyx",
                 None => "network_loading",
             };
+            let narrow = page.width < 500.0;
             children.extend(widgets![
                 Text::new(tr(network))
                     .size(theme.typography.font_size_xs)
                     .color(theme.colors.text_secondary),
-                Text::new(tr("order_heading"))
-                    .family(DISPLAY_FAMILY)
-                    .size(if page.width < 500.0 {
-                        theme.typography.heading1_size
-                    } else {
-                        theme.typography.display_md_size
-                    })
-                    .color(theme.colors.heading),
+                Container::new(Column {
+                    align_items: AlignItems::Center,
+                    gap: Some(theme.spacing.xs),
+                    children: widgets![
+                        Text::new(tr("order_heading_intro"))
+                            .family(DISPLAY_FAMILY)
+                            .size(if narrow {
+                                theme.typography.heading_size
+                            } else {
+                                theme.typography.heading1_size
+                            })
+                            .text_align(TextAlign::Center)
+                            .wrap(true)
+                            .color(theme.colors.text_primary),
+                        Text::new(tr("order_heading"))
+                            .family(DISPLAY_FAMILY)
+                            .size(if narrow {
+                                theme.typography.heading2_size
+                            } else {
+                                theme.typography.display_sm_size
+                            })
+                            .text_align(TextAlign::Center)
+                            .wrap(true)
+                            .color(theme.colors.heading),
+                    ],
+                    ..Default::default()
+                })
+                .width(page.width),
+                Container::new(
+                    Text::new(tr("order_intro"))
+                        .size(theme.typography.body_medium_size)
+                        .text_align(TextAlign::Center)
+                        .wrap(true)
+                        .color(theme.colors.text_secondary),
+                )
+                .width(page.width.min(510.0)),
                 TavernFlourish,
             ]);
         }

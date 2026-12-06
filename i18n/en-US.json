@@ -79,6 +79,8 @@
   "output_balance": "Output token balance",
   "quoting_keg": "Checking the keg…",
   "check_keg": "Keg price",
-  "order_heading": "What’ll it be?",
+  "order_heading_intro": "Order a goal.",
+  "order_heading": "Bartender pours it on Gno.land.",
+  "order_intro": "Tell Bartender what you want in plain English. The Adaptive Risk Bouncer checks your terms, and you review the minimum, split, and estimated fee before you settle up.",
   "connect_to_quote": "Connect to get a quote"
 }

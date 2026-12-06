@@ -79,6 +79,8 @@
   "output_balance": "Saldo del token de salida",
   "quoting_keg": "Consultando el barril…",
   "check_keg": "Precio del barril",
-  "order_heading": "¿Qué te sirvo?",
+  "order_heading_intro": "Pide lo que quieres lograr.",
+  "order_heading": "Bartender lo sirve en Gno.land.",
+  "order_intro": "Dile a Bartender lo que quieres con tus propias palabras. El Portero de riesgo adaptativo comprueba las condiciones y tú revisas el mínimo, el reparto y la comisión estimada antes de saldar la cuenta.",
   "connect_to_quote": "Conectar para cotizar"
 }
