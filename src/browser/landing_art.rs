@@ -1,7 +1,5 @@
-use fission::op::{AlignItems, ImageFit, JustifyContent};
+use fission::op::{ImageAlignment, ImageFit};
 use fission::prelude::*;
-
-use super::AppState;
 
 pub(super) struct TavernFlourish;
 
@@ -14,54 +12,34 @@ impl From<TavernFlourish> for Widget {
     }
 }
 
-pub(super) struct LandingIllustration {
-    pub content: Widget,
-    pub content_width: f32,
-    pub width: f32,
-    pub top: f32,
+pub(super) struct LandingPortrait {
+    pub side_width: f32,
+    pub viewport_height: f32,
 }
 
-impl From<LandingIllustration> for Widget {
-    fn from(scene: LandingIllustration) -> Self {
-        let (_, view) = fission::build::current::<AppState>();
-        let spacing = &view.env().theme.tokens.spacing;
-        let side = (scene.width - scene.content_width) / 2.0 - spacing.s;
-        let body: Widget = if side >= 170.0 {
-            let height = (side * 1.7).clamp(300.0, 390.0);
-            Row {
-                gap: Some(spacing.s),
-                align_items: AlignItems::Center,
-                justify_content: JustifyContent::Center,
-                children: widgets![
-                    Image::asset("/assets/tavern-dancer-left.png")
-                        .size(side, height)
-                        .fit(ImageFit::Contain),
-                    scene.content,
-                    Image::asset("/assets/tavern-dancer-right.png")
-                        .size(side, height)
-                        .fit(ImageFit::Contain),
-                ],
-                ..Default::default()
-            }
-            .into()
-        } else {
-            let width = (scene.content_width * 0.64).min(240.0);
-            Column {
-                gap: Some(spacing.m),
-                align_items: AlignItems::Center,
-                children: widgets![
-                    scene.content,
-                    Image::asset("/assets/tavern-dancers.png")
-                        .size(width, width * 1.07)
-                        .fit(ImageFit::Contain),
-                ],
-                ..Default::default()
-            }
-            .into()
-        };
-        Container::new(body)
-            .width(scene.width)
-            .padding([0.0, 0.0, scene.top, 0.0])
-            .into()
+impl From<LandingPortrait> for Widget {
+    fn from(portrait: LandingPortrait) -> Self {
+        // The reference shows the left side of the face against the right edge.
+        // Keep the same crop as the artwork scales to the available side space.
+        const HALF_PORTRAIT_RATIO: f32 = 0.39;
+        let width = portrait
+            .side_width
+            .min(portrait.viewport_height * HALF_PORTRAIT_RATIO);
+        let height = width / HALF_PORTRAIT_RATIO;
+        Positioned {
+            right: Some(0.0),
+            top: Some(0.0),
+            width: Some(width),
+            height: Some(height),
+            child: Some(
+                Image::asset("/assets/tavern-portrait.png")
+                    .size(width, height)
+                    .fit(ImageFit::Cover)
+                    .alignment(ImageAlignment::CenterStart)
+                    .into(),
+            ),
+            ..Default::default()
+        }
+        .into()
     }
 }

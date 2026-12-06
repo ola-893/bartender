@@ -4,7 +4,7 @@ use fission::widgets::Router;
 
 use super::activity::Chalkboard;
 use super::cellar::Cellar;
-use super::landing_art::{LandingIllustration, TavernFlourish};
+use super::landing_art::{LandingPortrait, TavernFlourish};
 use super::screen::{action, tr, OrderPanel, DISPLAY_FAMILY};
 use super::tavern::*;
 use super::*;
@@ -47,12 +47,6 @@ impl From<BartenderScreen> for Widget {
         };
         let content_width = (width - 2.0 * margin).min(656.0);
         let narrow = width < 560.0;
-        let illustrated_width = (width - 2.0 * margin).min(1280.0);
-        let order_width = if illustrated_width >= 1060.0 {
-            illustrated_width
-        } else {
-            content_width
-        };
         let order_offset =
             (height * if narrow { 0.06 } else { 0.115 }).clamp(theme.spacing.l, 110.0);
         let conversation_height = (height
@@ -67,19 +61,13 @@ impl From<BartenderScreen> for Widget {
             "/cellar" => Page::Cellar,
             _ => Page::Order,
         };
-        let route_width = if page == Page::Order
+        let landing = page == Page::Order
             && view.state().conversation.is_empty()
-            && matches!(view.state().stage, Stage::Draft)
-        {
-            order_width
-        } else {
-            content_width
-        };
+            && matches!(view.state().stage, Stage::Draft);
         let routes = Router::<AppState>::new()
             .with_path(view.env().current_route.pathname.clone())
             .route(Page::Order.path(), move || OrderPage {
                 width: content_width,
-                illustrated_width: order_width,
                 offset: order_offset,
                 conversation_height,
             })
@@ -87,11 +75,10 @@ impl From<BartenderScreen> for Widget {
             .route(Page::Cellar.path(), || Cellar)
             .not_found(move || OrderPage {
                 width: content_width,
-                illustrated_width: order_width,
                 offset: order_offset,
                 conversation_height,
             });
-        Scroll {
+        let content = Scroll {
             width: Some(width),
             height: Some(height),
             show_scrollbar: false,
@@ -101,18 +88,32 @@ impl From<BartenderScreen> for Widget {
                     gap: Some(theme.spacing.xl),
                     children: widgets![
                         Masthead { page, narrow },
-                        Container::new(routes).width(route_width),
+                        Container::new(routes).width(content_width),
                     ],
                     ..Default::default()
                 })
                 .width(width)
-                .bg(theme.colors.background)
                 .padding([margin, margin, theme.spacing.l, theme.spacing.xxl])
                 .into(),
             ),
             ..Default::default()
+        };
+        let side_width = (width - content_width) / 2.0 - theme.spacing.l;
+        if landing && side_width >= 120.0 {
+            ZStack {
+                children: widgets![
+                    LandingPortrait {
+                        side_width,
+                        viewport_height: height
+                    },
+                    content
+                ],
+                ..Default::default()
+            }
+            .into()
+        } else {
+            content.into()
         }
-        .into()
     }
 }
 
@@ -222,7 +223,6 @@ fn nav_button(page: Page, active: Page, label: &str, id: &str) -> Widget {
 
 struct OrderPage {
     width: f32,
-    illustrated_width: f32,
     offset: f32,
     conversation_height: f32,
 }
@@ -270,17 +270,8 @@ impl From<OrderPage> for Widget {
             ..Default::default()
         })
         .width(page.width);
-        if landing {
-            LandingIllustration {
-                content: column.into(),
-                content_width: page.width,
-                width: page.illustrated_width,
-                top: page.offset,
-            }
-            .into()
-        } else {
-            column.into()
-        }
+        let top = if landing { page.offset } else { 0.0 };
+        column.padding([0.0, 0.0, top, 0.0]).into()
     }
 }
 
