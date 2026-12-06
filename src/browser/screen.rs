@@ -413,6 +413,7 @@ impl From<ReviewPanel> for Widget {
                 Text::new(tr("review"))
                     .size(theme.typography.heading1_size)
                     .family(DISPLAY_FAMILY)
+                    .wrap(true)
                     .color(theme.colors.heading),
                 terms_grid(
                     TermLine(
@@ -463,13 +464,17 @@ impl From<ReviewPanel> for Widget {
                         .as_string()
                         .unwrap_or_else(|| terms.expires_at.to_string())
                 ),
-                TermLine("bouncer", translated(view.env(), "bouncer_checks")),
+                TermLine(
+                    "review_checks",
+                    translated(view.env(), "review_checks_detail")
+                ),
                 Text::new(tr(if view.state().cli_mode {
                     "review_cli_help"
                 } else {
                     "review_help"
                 }))
                 .size(14.0)
+                .wrap(true)
                 .color(theme.colors.text_secondary),
                 Row {
                     gap: Some(theme.spacing.s),
