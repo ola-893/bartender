@@ -166,7 +166,14 @@ impl From<LedgerRow> for Widget {
                         terms.recipient
                     )
                 ),
-                TermLine("kept", amount(entry.receipt.signer_amount)),
+                if let Some(staked) = entry.receipt.staked {
+                    TermLine(
+                        "position",
+                        format!("{} xGNS", human_units(staked, terms.output_decimals)),
+                    )
+                } else {
+                    TermLine("kept", amount(entry.receipt.signer_amount))
+                },
                 TermLine("minimum", amount(terms.minimum_output)),
                 TermLine("signer", terms.signer.clone()),
                 TermLine("receipt_id", wrappable(&terms.nonce))

@@ -27,6 +27,9 @@ impl Stage {
         if now >= review.terms.expires_at {
             return Err("The quote expired. Request a fresh quote.");
         }
+        if review.terms.stake.is_some() && review.estimated_storage_ugnot.is_none() {
+            return Err("Simulate the full staking plan before signing.");
+        }
         let review = review.clone();
         *self = Self::Signing(review.clone());
         Ok(review)

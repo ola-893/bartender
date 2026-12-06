@@ -4,9 +4,10 @@ use crate::intent::{
     split, valid_address, valid_nonce, Draft, InterpretRequest, KegQuote, Market, Receipt, Review,
     Terms, WalletBalances, GNS, LOCAL, LOCAL_REALM, ONYX, ROUTER, WRAPPED, WRAP_REALM,
 };
+use crate::plan::STAKE_UNIT;
 use uuid::Uuid;
 
-use super::ChainRpc;
+use super::{stake, ChainRpc};
 
 #[derive(Clone)]
 pub struct SwapPack {
@@ -29,6 +30,13 @@ impl SwapPack {
                 valid_realm(&realm),
                 "Set BARTENDER_REALM to an exact gno.land/r/<namespace>/<realm> path."
             );
+        }
+        let stake_guard = std::env::var("BARTENDER_STAKE_REALM")
+            .ok()
+            .filter(|path| !path.is_empty());
+        if let Some(path) = &stake_guard {
+            anyhow::ensure!(chain == ONYX && !realm.is_empty() && valid_realm(path) && path.ends_with("/stake_guard"),
+                "Set BARTENDER_STAKE_REALM to a deployed stake_guard realm on Onyx with BARTENDER_REALM configured.");
         }
         let origin = std::env::var("BARTENDER_RPC").unwrap_or_else(|_| default_rpc.into());
         if chain == LOCAL {
@@ -59,6 +67,7 @@ impl SwapPack {
                 fee_estimate_ugnot: std::env::var("BARTENDER_FEE_ESTIMATE_UGNOT")
                     .unwrap_or_else(|_| "500000".into())
                     .parse()?,
+                stake_guard,
             },
         })
     }
@@ -131,12 +140,32 @@ impl SwapPack {
         }
         self.require_realm().await?;
         terms.expires_at = now()? + crate::intent::EXPIRY_SECONDS;
-        Ok(Review {
+        if let Some(stake) = &mut terms.stake {
+            let remainder = estimated_output - split(estimated_output, terms.split_bps);
+            if remainder < STAKE_UNIT || remainder % STAKE_UNIT != 0 {
+                return Err(format!("GnoSwap stakes whole GNS only. The quoted remainder is {} GNS. Change the input or split and get a new quote.", crate::intent::human_units(remainder, self.market.decimals)));
+            }
+            stake.amount = remainder;
+        }
+        let with_stake = terms.stake.is_some();
+        let mut review = Review {
             terms,
             estimated_output,
-            estimated_fee_ugnot: self.market.fee_estimate_ugnot,
-            gas_wanted: self.gas_wanted,
-        })
+            estimated_fee_ugnot: self.market.fee_estimate_ugnot.max(if with_stake {
+                250_000
+            } else {
+                0
+            }),
+            gas_wanted: self
+                .gas_wanted
+                .max(if with_stake { 250_000_000 } else { 0 }),
+            estimated_storage_ugnot: None,
+        };
+        if with_stake {
+            stake::require_guard(&self.rpc, &review.terms).await?;
+            review.estimated_storage_ugnot = Some(stake::simulate(&self.rpc, &review).await?);
+        }
+        Ok(review)
     }
 
     pub async fn quote(&self, amount: u64) -> Result<u64, String> {
@@ -197,7 +226,11 @@ impl SwapPack {
         Ok(())
     }
 
-    pub async fn confirm(&self, terms: &Terms) -> Result<Option<Receipt>, String> {
+    pub async fn confirm(
+        &self,
+        terms: &Terms,
+        hash: Option<&str>,
+    ) -> Result<Option<Receipt>, String> {
         if terms.chain != self.market.chain
             || terms.realm != self.market.realm
             || terms.input_path != WRAPPED
@@ -212,6 +245,24 @@ impl SwapPack {
         }
         self.rpc.require_chain().await?;
         self.require_realm().await?;
+        if let Some(stake) = &terms.stake {
+            if self.market.stake_guard.as_deref() != Some(&stake.guard_realm)
+                || stake.amount < STAKE_UNIT
+                || stake.amount % STAKE_UNIT != 0
+            {
+                return Err("The staking confirmation does not match the configured plan.".into());
+            }
+            let hash = hash
+                .ok_or("Adena must report a transaction hash to confirm the staking position.")?;
+            let tx = self.rpc.transaction(hash).await?;
+            let result = tx
+                .pointer("/tx_result/ResponseBase")
+                .ok_or("Onyx did not report a transaction result.")?;
+            if result.get("Error").is_some_and(|error| !error.is_null()) {
+                return Err("Onyx rejected the staking transaction. Check the transaction in Adena and request a fresh quote.".into());
+            }
+            stake::verify_events(terms, &result["Events"])?;
+        }
         let query = format!(
             "{}.Receipt(\"{}\",\"{}\")",
             terms.realm, terms.signer, terms.nonce
@@ -254,13 +305,18 @@ fn receipt_from_query(terms: &Terms, response: &str) -> Result<Option<Receipt>, 
         || *output < *minimum
         || *sent != split(*output, *bps)
         || sent.checked_add(*kept) != Some(*output)
+        || terms
+            .stake
+            .as_ref()
+            .is_some_and(|stake| stake.amount != *kept)
     {
         return Err(error());
     }
     Ok(Some(Receipt {
         output: *output,
         recipient_amount: *sent,
-        signer_amount: *kept,
+        signer_amount: if terms.stake.is_some() { 0 } else { *kept },
+        staked: terms.stake.as_ref().map(|stake| stake.amount),
     }))
 }
 

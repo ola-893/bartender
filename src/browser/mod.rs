@@ -345,6 +345,12 @@ fn new_conversation(state: &mut AppState) {
 
 #[fission_reducer(Sign)]
 fn sign(state: &mut AppState, ctx: &mut ReducerContext<AppState>) {
+    if state.cli_mode
+        && matches!(&state.stage, Stage::Reviewing(review) if review.terms.stake.is_some())
+    {
+        state.error = Some("Connect Adena to sign and confirm a staking plan.".into());
+        return;
+    }
     match state.stage.begin_signing(now()) {
         Ok(review) => {
             state.error = None;
@@ -406,7 +412,7 @@ fn signature_failed(state: &mut AppState, ctx: &mut ReducerContext<AppState>) {
 }
 
 fn begin_confirmation(state: &mut AppState, ctx: &mut ReducerContext<AppState>) {
-    if let Stage::Confirming { review, .. } = &state.stage {
+    if let Stage::Confirming { review, hash } = &state.stage {
         if state.checking {
             return;
         }
@@ -416,6 +422,7 @@ fn begin_confirmation(state: &mut AppState, ctx: &mut ReducerContext<AppState>) 
                 CONFIRM,
                 ConfirmRequest {
                     terms: review.terms.clone(),
+                    hash: hash.clone(),
                 },
             )
             .on_ok(ReceiptChecked.into())

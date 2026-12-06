@@ -2,6 +2,7 @@
 
 pub mod intent;
 pub mod models;
+pub mod plan;
 pub mod workflow;
 
 #[cfg(target_arch = "wasm32")]

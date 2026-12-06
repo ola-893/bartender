@@ -9,6 +9,7 @@ use bartender::intent::{
     realm_address, Terms, GNS, LOCAL, LOCAL_REALM, ROUTER, WRAPPED, WRAP_REALM,
 };
 use bartender::local::{ChainRpc, SwapPack};
+use bartender::plan::{StakeTerms, STAKER, STAKE_UNIT};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
@@ -239,6 +240,8 @@ async fn signed_batch_executes_and_rolls_back_on_chain() {
             "gno/fixtures/wugnot",
             "gno/fixtures/gns",
             "gno/fixtures/router",
+            "gno/stake_guard",
+            "gno/fixtures/gov_staker",
         ])
         .stdout(log.try_clone().unwrap())
         .stderr(log)
@@ -281,6 +284,7 @@ async fn signed_batch_executes_and_rolls_back_on_chain() {
         fee_tier: 3000,
         expires_at: timestamp() + 300,
         nonce: "a".repeat(32),
+        stake: None,
     };
 
     let output = wallet
@@ -346,6 +350,56 @@ async fn signed_batch_executes_and_rolls_back_on_chain() {
     );
     assert_eq!(snapshot(&rpc, &wallet.signer).await, baseline);
 
+    let mut staking = terms.clone();
+    staking.nonce = "f".repeat(32);
+    staking.input_amount = 370_287;
+    staking.minimum_output = 1_110_000;
+    staking.split_bps = 998;
+    staking.stake = Some(StakeTerms {
+        guard_realm: "gno.land/r/bartender/stake_guard".into(),
+        amount: STAKE_UNIT,
+    });
+    let stake_query = format!("{STAKER}.BalanceOf(\"{}\")", wallet.signer);
+    let stake_allowance = format!(
+        "gno.land/r/gnoswap/gns.Allowance(\"{}\",\"{}\")",
+        wallet.signer,
+        realm_address(STAKER)
+    );
+    assert_eq!(query(&rpc, &stake_query).await, "(0 int64)");
+    let mut late_failure = staking.wallet_message();
+    late_failure["messages"][4]["value"]["args"][1] = json!("999999");
+    let output = wallet.broadcast(&endpoint, &rpc, &late_failure).await;
+    assert!(
+        !output.status.success()
+            && logs(&output).contains("insufficient fixture staking allowance")
+    );
+    assert_eq!(snapshot(&rpc, &wallet.signer).await, baseline);
+    assert_eq!(query(&rpc, &stake_query).await, "(0 int64)");
+    assert_eq!(query(&rpc, &stake_allowance).await, "(0 int64)");
+    let receipt = format!(
+        "{LOCAL_REALM}.Receipt(\"{}\",\"{}\")",
+        wallet.signer, staking.nonce
+    );
+    assert_eq!(query(&rpc, &receipt).await, "(\"\" string)");
+
+    let mut changed = staking.clone();
+    changed.input_amount += 1;
+    required_failure(&wallet, &endpoint, &rpc, &changed, "actual swap remainder").await;
+    assert_eq!(snapshot(&rpc, &wallet.signer).await, baseline);
+
+    let output = wallet
+        .broadcast(&endpoint, &rpc, &staking.wallet_message())
+        .await;
+    assert!(output.status.success(), "{}", logs(&output));
+    assert_eq!(query(&rpc, &stake_query).await, "(1000000 int64)");
+    assert_eq!(query(&rpc, &stake_allowance).await, "(0 int64)");
+    assert!(query(&rpc, &receipt)
+        .await
+        .contains("|1110864|110864|1000000"));
+    let paid = snapshot(&rpc, &wallet.signer).await;
+    assert_eq!(paid[1], baseline[1]);
+    assert_eq!(paid[3], "(6110864 int64)");
+
     let block = json!({"messages":[{"type":"/vm.m_call","value":{
         "caller":wallet.signer,"send":"","pkg_path":"gno.land/r/gnoswap/gns",
         "func":"BlockRecipient","args":[&wallet.signer]
@@ -364,7 +418,7 @@ async fn signed_batch_executes_and_rolls_back_on_chain() {
     .await;
     assert_eq!(
         snapshot(&rpc, &wallet.signer).await,
-        baseline,
+        paid,
         "wrap, pool swap, first split, and allowances rolled back"
     );
     for nonce in ["b".repeat(32), "c".repeat(32), "d".repeat(32)] {

@@ -146,5 +146,6 @@ fn question_key(field: OrderField) -> &'static str {
         OrderField::InputAmount => "ask_input_amount",
         OrderField::MinimumOutput => "ask_minimum",
         OrderField::Split => "ask_split",
+        OrderField::Stake => "ask_stake",
     }
 }

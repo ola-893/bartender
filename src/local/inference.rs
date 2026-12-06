@@ -268,6 +268,7 @@ impl Endpoint {
             "split_percent",
             "recipient",
             "unsupported",
+            "stake_remainder",
         ];
         let properties = fields
             .into_iter()
@@ -280,18 +281,19 @@ impl Endpoint {
             "max_tokens": 500,
             "messages": [
                 {"role":"system", "content": concat!(
-                    "Extract terms for one exact-input DeFi swap with one percentage split. Bartender calls swaps barters and pools kegs. ",
-                    "Return JSON fields input_token, input_amount, output_token, minimum_output, split_percent, recipient, unsupported. ",
+                    "Extract terms for one exact-input DeFi swap with one percentage split and optional staking for the signer. Bartender calls swaps barters and pools kegs. ",
+                    "Return JSON fields input_token, input_amount, output_token, minimum_output, split_percent, recipient, unsupported, stake_remainder. ",
                     "Copy token symbols or full token paths, and the literal g1 recipient if present. ",
                     "Use plain decimal strings for amounts and percentage, e.g. \"10\", \"24\", \"20\". ",
                     "minimum_output is the explicit minimum TOTAL output before splitting. Never infer a minimum from a target or quote. ",
                     "Use null for each missing or ambiguous field. 'this wallet' without a literal address means null. ",
                     "The order may span several lines from the same user. Keep earlier details unless the user explicitly updates them. ",
                     "The order can be written in English or Spanish. ",
+                    "Set stake_remainder to \"yes\" only when the user explicitly asks to stake the remainder after the transfer for their own wallet through GnoSwap. Otherwise set it to null. Reject other staking recipients, protocols, or amounts as unsupported. ",
                     "For an unsupported action or extra condition set unsupported to a short reason, otherwise null. ",
                     "Do not add, normalize, or guess a token, amount, percentage, or address. ",
                     "Example: 'Swap 10 testnet GNOT for Token X. Send 20% to this wallet and keep the rest. Only proceed if at least 24 Token X.' ",
-                    "=> {\"input_token\":\"GNOT\",\"input_amount\":\"10\",\"output_token\":\"Token X\",\"minimum_output\":\"24\",\"split_percent\":\"20\",\"recipient\":null,\"unsupported\":null}"
+                    "=> {\"input_token\":\"GNOT\",\"input_amount\":\"10\",\"output_token\":\"Token X\",\"minimum_output\":\"24\",\"split_percent\":\"20\",\"recipient\":null,\"unsupported\":null,\"stake_remainder\":null}"
                 )},
                 {"role":"user","content":text}
             ],

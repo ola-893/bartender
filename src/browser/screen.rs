@@ -98,13 +98,25 @@ impl From<OrderPanel> for Widget {
                         )
                     ),
                     TermLine(
-                        "signer",
-                        format!(
-                            "{} {} · {}",
-                            human_units(receipt.signer_amount, terms.output_decimals),
-                            terms.output_symbol,
-                            terms.signer
-                        )
+                        if receipt.staked.is_some() {
+                            "position"
+                        } else {
+                            "signer"
+                        },
+                        if let Some(staked) = receipt.staked {
+                            format!(
+                                "{} xGNS · {}",
+                                human_units(staked, terms.output_decimals),
+                                terms.signer
+                            )
+                        } else {
+                            format!(
+                                "{} {} · {}",
+                                human_units(receipt.signer_amount, terms.output_decimals),
+                                terms.output_symbol,
+                                terms.signer
+                            )
+                        }
                     ),
                     if let Some(hash) = hash {
                         TermLine("hash", hash.clone()).into()
@@ -369,6 +381,7 @@ impl From<ReviewPanel> for Widget {
         let terms = review.terms;
         let estimate = review.estimated_output;
         let share = split(estimate, terms.split_bps);
+        let staking = terms.stake.is_some();
         let token = |amount| {
             format!(
                 "{} {}",
@@ -397,7 +410,7 @@ impl From<ReviewPanel> for Widget {
         Column {
             gap: Some(theme.spacing.m),
             children: widgets![
-                Text::new(tr("review"))
+                Text::new(tr(if staking { "review_stake" } else { "review" }))
                     .size(theme.typography.heading1_size)
                     .family(DISPLAY_FAMILY)
                     .wrap(true)
@@ -424,16 +437,35 @@ impl From<ReviewPanel> for Widget {
                 } else {
                     empty()
                 },
+                if let Some(storage) = review.estimated_storage_ugnot {
+                    TermLine(
+                        "storage_estimate",
+                        format!("{} GNOT", human_units(storage, INPUT_DECIMALS)),
+                    )
+                    .into()
+                } else {
+                    empty()
+                },
                 rule(),
                 terms_grid(
                     TermLine(
                         "share",
                         format!("{}% · {}", human_units(terms.split_bps, 2), token(share)),
                     ),
-                    TermLine("keep", token(estimate - share)),
+                    if let Some(stake) = &terms.stake {
+                        let value = human_units(stake.amount, terms.output_decimals);
+                        TermLine("stake_amount", format!("{value} GNS → {value} xGNS"))
+                    } else {
+                        TermLine("keep", token(estimate - share))
+                    },
                 ),
                 TermLine("recipient", terms.recipient),
                 TermLine("signer", terms.signer),
+                if staking {
+                    TermLine("stake_destination", crate::plan::STAKER.into()).into()
+                } else {
+                    empty()
+                },
                 rule(),
                 terms_grid(
                     TermLine("network", terms.chain),
@@ -455,7 +487,9 @@ impl From<ReviewPanel> for Widget {
                     "review_checks",
                     translated(view.env(), "review_checks_detail")
                 ),
-                Text::new(tr(if view.state().cli_mode {
+                Text::new(tr(if staking {
+                    "review_stake_help"
+                } else if view.state().cli_mode {
                     "review_cli_help"
                 } else {
                     "review_help"
@@ -470,7 +504,7 @@ impl From<ReviewPanel> for Widget {
                     children: widgets![
                         action("edit", "edit", ctx.bind(Edit, reduce!(edit)), false, true),
                         action(
-                            if view.state().cli_mode {
+                            if view.state().cli_mode && !staking {
                                 "export"
                             } else {
                                 "sign"

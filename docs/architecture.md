@@ -22,6 +22,14 @@ The GnoSwap v2 router rejects native coins attached to a swap. The deployed wrap
 
 Any failure in the batch rolls back the token effects, including the wrap and prior transfers. The network can still charge transaction fees. The receipt key is the wallet address plus a random intent nonce. The realm refuses a second execution even if a new chain transaction uses the same nonce. The browser trusts the receipt only after checking it against the original reviewed terms. A wallet-provided hash is labeled as such.
 
+## Composing a stake on Onyx
+
+The supported plan adds `Stake` after `Swap` and `Send`. The send reads the actual swap output, and the stake reads the send’s remainder. The existing realm continues to settle the swap and transfer. A separate guard checks its receipt against the reviewed, whole-GNS remainder, then the same wallet transaction approves that amount and calls GnoSwap’s `Delegate` directly. The guard checks that the signer’s existing allowance is zero before authorizing the approval step.
+
+GnoSwap uses the immediate caller’s address for the stake and xGNS credit. Its `to` parameter controls voting delegation. The direct signer messages preserve ownership and allow the existing swap realm to stay deployed unchanged. A moved quote or failed delegation aborts the complete batch.
+
+The server simulates the exact batch before opening review and requires the confirmed transaction to contain the swap receipt event, its matching guard event, the xGNS mint to the signer, and the signer’s self-delegation. The Chalkboard stores the resulting position alongside the original swap and recipient payment. See [Onyx setup and qualification](../README.md#swap-send-and-stake).
+
 The first release supports one market per configured network, one recipient, and one input. The user explicitly sets the minimum total output and a digit-based split percentage. Expiry defaults to five minutes and is bounded again on-chain. Wallet approval is always required. The router is an upgradeable public dependency.
 
 ## Verified paths

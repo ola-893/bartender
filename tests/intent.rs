@@ -16,6 +16,7 @@ fn market() -> Market {
         decimals: 6,
         fee_tier: 3000,
         fee_estimate_ugnot: 500_000,
+        stake_guard: None,
     }
 }
 
@@ -28,6 +29,7 @@ fn draft() -> Draft {
         split_percent: Some("20".into()),
         recipient: Some(RECIPIENT.into()),
         unsupported: None,
+        stake_remainder: None,
     }
 }
 
@@ -118,6 +120,7 @@ fn signing_requires_a_current_review_and_serializes_its_exact_terms() {
         estimated_output: 30_000_003,
         estimated_fee_ugnot: 180_000,
         gas_wanted: 180_000_000,
+        estimated_storage_ugnot: None,
     };
     let mut stage = Stage::Reviewing(review);
     assert!(stage.begin_signing(terms.expires_at).is_err());
@@ -144,4 +147,64 @@ fn amount_parser_preserves_base_units_and_rejects_rounding_or_overflow() {
         assert!(units(amount, 6).is_err());
     }
     assert_eq!(units("9223372036854.775807", 6), Ok(i64::MAX as u64));
+}
+
+#[test]
+fn staking_plan_uses_the_swap_output_then_the_payment_remainder() {
+    use bartender::intent::ONYX;
+    use bartender::plan::{Action, OutputRef, STAKER, STAKE_UNIT};
+
+    let mut market = market();
+    market.chain = ONYX.into();
+    market.stake_guard = Some("gno.land/r/bartender/stake_guard".into());
+    let mut order = request();
+    order.text.push_str(" Stake the remainder for me.");
+    let mut draft = draft();
+    assert_eq!(
+        draft.check(&order.text, &market).unwrap_err().field,
+        Some(OrderField::Stake)
+    );
+    draft.stake_remainder = Some("yes".into());
+    let rejected = order
+        .text
+        .replace("Stake the remainder for me.", "Do not stake the remainder.");
+    assert_eq!(
+        draft.check(&rejected, &market).unwrap_err().field,
+        Some(OrderField::Stake)
+    );
+    let mut terms = draft.resolve(&order, &market, 100, "a".repeat(32)).unwrap();
+    terms.stake.as_mut().unwrap().amount = STAKE_UNIT;
+    let actions = terms.actions();
+    assert!(matches!(
+        actions.as_slice(),
+        [
+            Action::Swap { .. },
+            Action::Send {
+                input: OutputRef::SwapOutput(0),
+                ..
+            },
+            Action::Stake {
+                input: OutputRef::SendRemainder(1),
+                amount: STAKE_UNIT,
+                beneficiary: SIGNER,
+                destination: STAKER
+            }
+        ]
+    ));
+    let tx = terms.wallet_message();
+    assert_eq!(tx["messages"][3]["value"]["func"], "CheckRemainder");
+    assert_eq!(
+        tx["messages"][5]["value"]["args"],
+        serde_json::json!([SIGNER, "1000000", ""])
+    );
+    let mut review = Review {
+        terms,
+        estimated_output: 30_000_003,
+        estimated_fee_ugnot: 250_000,
+        gas_wanted: 250_000_000,
+        estimated_storage_ugnot: None,
+    };
+    assert!(Stage::Reviewing(review.clone()).begin_signing(101).is_err());
+    review.estimated_storage_ugnot = Some(2_601_900);
+    assert!(Stage::Reviewing(review).begin_signing(101).is_ok());
 }

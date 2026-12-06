@@ -75,6 +75,16 @@ Return to Bartender and choose **Check settlement** if needed. The browser shows
 
 The configured market is GnoSwap’s 0.30% pool `gno.land/r/gnoland/wugnot.wugnot:gno.land/r/gnoswap/gns.GNS:3000`. GNS has six decimals. Use **GNS** or its full token key in the prompt. A generic “Token X” on Onyx prompts clarification instead of picking an asset.
 
+### Swap, send, and stake
+
+Bartender can draft a plan with three actions. **Swap** produces the actual GNS output, **Send** uses that output to calculate the recipient’s share, and **Stake** uses the remainder for the signer. GnoSwap requires a positive whole number of GNS and mints an equal amount of xGNS to the caller. Bartender rejects fractional remainders and aborts the entire batch if the amount changes between review and execution. The signer has to make the last call directly through Adena so the position belongs to their wallet.
+
+To configure the workflow, copy `gno/stake_guard` to a temporary directory. In the copy, set the module path in `gnomod.toml` to `gno.land/r/YOUR_DEPLOYER_ADDRESS/stake_guard` and replace the `gno.land/r/bartender/intent` import in `stake_guard.gno` with the exact deployed swap realm you use for `BARTENDER_REALM`. Leave the rest of the source intact. Publish the copy with `gnokey maketx addpkg` or the Gno Playground on `onyx-1`. Run Bartender with `BARTENDER_STAKE_REALM` set to the deployed guard path and `gnokey` on `PATH` (or `GNOKEY`). Bartender checks both realms’ source and uses an unsigned, read-only simulation before showing the staking review. Adena still handles all signing.
+
+One quote that simulated successfully on Onyx on December 6, 2026 used **0.261231 test GNOT**, a **1.111 GNS** minimum, a **10.02%** transfer, and the instruction **“Stake the remainder for me.”** Replace the recipient with a distinct Gno address. The simulation returned **1.111357 GNS**, sent **0.111357 GNS**, and minted **1 xGNS** to the signer. The first-time stake in that simulation used about **2.60 test GNOT** in storage deposit. Amounts and deposits change with pool and wallet state. If the quoted remainder is fractional, adjust the input or percentage and request a fresh quote.
+
+The simulation used the live swap and staking contracts without the new guard. With the Adena test account’s 1.10255 GNOT balance, Onyx rejected the same batch because it could not lock the governance staker’s storage deposit. The signed local chain test uses the guard and proves that a changed remainder or a failure in the final staking action rolls back the swap, transfer, allowances, and receipt. The guarded public Adena settlement still needs qualification.
+
 ### Confirmed browser settlement from a clean checkout
 
 On December 6, 2026, a fresh clone at [`88e8d79`](https://github.com/ola-893/bartender/commit/88e8d7977450ff6935abb0ada76043efab5af3ff) built and launched with the commands below. In Chrome, **Small barter** filled the order, local Ollama (`qwen2.5:1.5b`) asked for the recipient, and a reply prefixed with `Recipient:` completed the draft. Adena 1.23.1 signed and broadcast after review. Bartender showed **Tab settled**, and the matching receipt opened in the **Chalkboard**.

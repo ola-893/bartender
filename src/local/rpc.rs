@@ -11,6 +11,25 @@ pub struct ChainRpc {
 }
 
 impl ChainRpc {
+    pub(super) fn origin(&self) -> &str {
+        self.origin.as_str()
+    }
+
+    pub(super) async fn transaction(&self, hash: &str) -> Result<Value, String> {
+        let hash = if hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            hash.to_owned()
+        } else {
+            let bytes = STANDARD
+                .decode(hash)
+                .map_err(|_| "Invalid transaction hash.")?;
+            if bytes.len() != 32 {
+                return Err("Invalid transaction hash.".into());
+            }
+            bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+        };
+        self.get("tx", &[("hash", &format!("0x{hash}"))]).await
+    }
+
     pub fn new(origin: &str, chain: String) -> anyhow::Result<Self> {
         let origin = Url::parse(origin)?;
         anyhow::ensure!(

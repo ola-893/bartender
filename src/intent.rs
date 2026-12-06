@@ -22,6 +22,8 @@ pub struct Market {
     pub decimals: u32,
     pub fee_tier: u32,
     pub fee_estimate_ugnot: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stake_guard: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -34,6 +36,8 @@ pub struct Draft {
     pub split_percent: Option<String>,
     pub recipient: Option<String>,
     pub unsupported: Option<String>,
+    #[serde(default)]
+    pub stake_remainder: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,6 +48,7 @@ pub enum OrderField {
     InputAmount,
     MinimumOutput,
     Split,
+    Stake,
 }
 
 impl OrderField {
@@ -124,6 +129,8 @@ pub struct Terms {
     pub fee_tier: u32,
     pub expires_at: u64,
     pub nonce: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stake: Option<crate::plan::StakeTerms>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -132,6 +139,8 @@ pub struct Review {
     pub estimated_output: u64,
     pub estimated_fee_ugnot: u64,
     pub gas_wanted: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub estimated_storage_ugnot: Option<u64>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -143,6 +152,8 @@ pub struct InterpretRequest {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct ConfirmRequest {
     pub terms: Terms,
+    #[serde(default)]
+    pub hash: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -166,6 +177,8 @@ pub struct Receipt {
     pub output: u64,
     pub recipient_amount: u64,
     pub signer_amount: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub staked: Option<u64>,
 }
 
 impl Draft {
@@ -186,6 +199,15 @@ impl Draft {
         if !valid_address(&request.signer) || amounts.recipient == request.signer {
             return Err("Connect a valid signer and specify a different recipient.".into());
         }
+        let stake = self.stake_remainder.as_ref().and_then(|_| {
+            market
+                .stake_guard
+                .clone()
+                .map(|guard_realm| crate::plan::StakeTerms {
+                    guard_realm,
+                    amount: 0,
+                })
+        });
         Ok(Terms {
             chain: market.chain.clone(),
             realm: market.realm.clone(),
@@ -201,13 +223,46 @@ impl Draft {
             fee_tier: market.fee_tier,
             expires_at: now + EXPIRY_SECONDS,
             nonce,
+            stake,
         })
     }
 
     fn validate(&self, evidence: &str, market: &Market) -> Result<SwapAmounts, OrderProblem> {
         use OrderField::*;
         if self.unsupported.is_some() {
-            return Err(OrderProblem::unsupported("Use one exact-input swap and one percentage split. Remove other conditions and try again."));
+            return Err(OrderProblem::unsupported("Use one exact-input swap, one percentage split, and optionally stake the remainder for the signer."));
+        }
+        let text = evidence.to_ascii_lowercase();
+        let stake_clause = text.rsplit(['.', '!', '?', '\n']).find(|clause| {
+            clause
+                .split(|ch: char| !ch.is_ascii_alphanumeric())
+                .any(|word| matches!(word, "stake" | "staking" | "xgns"))
+        });
+        let explicit_remainder = stake_clause.is_some_and(|clause| {
+            let clause = clause.trim();
+            let clause = clause.rsplit_once(" and ").map_or(clause, |(_, tail)| tail);
+            let clause = clause.strip_prefix("then ").unwrap_or(clause);
+            ["stake the remainder", "stake the rest", "stake my share"]
+                .iter()
+                .any(|phrase| {
+                    clause.strip_prefix(phrase).is_some_and(|suffix| {
+                        matches!(
+                            suffix.trim(),
+                            "" | "for me" | "for the signer" | "for my wallet" | "on gnoswap"
+                        )
+                    })
+                })
+                || clause == "poner el resto en staking"
+        });
+        let without_stake = stake_clause.is_none_or(|clause| {
+            let clause = clause.trim();
+            clause.starts_with("do not stake ") || clause.starts_with("don't stake ")
+        });
+        match self.stake_remainder.as_deref() {
+            Some("yes") if explicit_remainder && market.chain == ONYX && market.stake_guard.is_some() => {}
+            Some("yes") if explicit_remainder => return Err(OrderProblem::unsupported("Swap and stake is unavailable on this Bartender server. The swap-and-split workflow is available.")),
+            None if without_stake => {}
+            _ => return Err(OrderProblem::field(Stake, "Say ‘stake the remainder’ to stake the full amount left after the payment for the signer.")),
         }
         let input = required(&self.input_token, InputToken, "the input token (GNOT)")?;
         if !input.eq_ignore_ascii_case("gnot") {
@@ -217,7 +272,6 @@ impl Draft {
             ));
         }
         let output = required(&self.output_token, OutputToken, "the output token")?;
-        let text = evidence.to_ascii_lowercase();
         if (!output.eq_ignore_ascii_case(&market.symbol) && output != market.token_path)
             || !text.contains(&output.to_ascii_lowercase())
         {
@@ -442,8 +496,8 @@ impl Terms {
     }
 
     pub fn wallet_message(&self) -> serde_json::Value {
-        let realm_address = realm_address(&self.realm);
-        serde_json::json!({
+        let swap_address = realm_address(&self.realm);
+        let mut wallet = serde_json::json!({
             "messages": [
                 {"type": "/vm.m_call", "value": {
                     "caller": self.signer, "send": format!("{}{INPUT_DENOM}", self.input_amount),
@@ -451,7 +505,7 @@ impl Terms {
                 }},
                 {"type": "/vm.m_call", "value": {
                     "caller": self.signer, "send": "", "pkg_path": WRAP_REALM,
-                    "func": "Approve", "args": [realm_address, self.input_amount.to_string()]
+                    "func": "Approve", "args": [swap_address, self.input_amount.to_string()]
                 }},
                 {"type": "/vm.m_call", "value": {
                     "caller": self.signer, "send": "", "pkg_path": self.realm,
@@ -459,7 +513,38 @@ impl Terms {
                 }}
             ],
             "memo": format!("Bartender {}", self.nonce)
-        })
+        });
+        if let (
+            Some(stake),
+            Some(crate::plan::Action::Stake {
+                amount,
+                beneficiary,
+                destination,
+                ..
+            }),
+        ) = (&self.stake, self.actions().last())
+        {
+            let amount = amount.to_string();
+            let staker_address = realm_address(destination);
+            wallet["messages"]
+                .as_array_mut()
+                .expect("constructed messages")
+                .extend([
+                    serde_json::json!({"type": "/vm.m_call", "value": {
+                        "caller": self.signer, "send": "", "pkg_path": stake.guard_realm,
+                        "func": "CheckRemainder", "args": [self.nonce, amount]
+                    }}),
+                    serde_json::json!({"type": "/vm.m_call", "value": {
+                        "caller": self.signer, "send": "", "pkg_path": "gno.land/r/gnoswap/gns",
+                        "func": "Approve", "args": [staker_address, amount]
+                    }}),
+                    serde_json::json!({"type": "/vm.m_call", "value": {
+                        "caller": self.signer, "send": "", "pkg_path": destination,
+                        "func": "Delegate", "args": [beneficiary, amount, ""]
+                    }}),
+                ]);
+        }
+        wallet
     }
 }
 

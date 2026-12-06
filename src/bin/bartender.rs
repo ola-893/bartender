@@ -164,7 +164,11 @@ mod server {
         if let Err(error) = same_host(&app, &headers, true) {
             return error.into_response();
         }
-        match app.pack.confirm(&request.terms).await {
+        match app
+            .pack
+            .confirm(&request.terms, request.hash.as_deref())
+            .await
+        {
             Ok(receipt) => Json(receipt).into_response(),
             Err(error) => (StatusCode::BAD_GATEWAY, Json(json!({"error": error}))).into_response(),
         }
