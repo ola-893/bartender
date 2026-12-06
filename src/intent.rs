@@ -47,15 +47,16 @@ pub enum OrderField {
 }
 
 impl OrderField {
-    /// A bare number is explicit when it answers a specific question.
+    /// Label a short answer with the field that Bartender asked for.
     pub fn reply_evidence(self, reply: &str, market: &Market) -> String {
-        let decimal = reply.trim().trim_end_matches('.');
-        let agrees = matches!(decimal.to_lowercase().as_str(), "yes" | "sí");
+        let answer = reply.trim().trim_end_matches('.');
+        let agrees = matches!(answer.to_lowercase().as_str(), "yes" | "sí");
         match self {
             Self::InputToken if agrees => return "Input token: GNOT.".into(),
             Self::OutputToken if agrees => return format!("Output token: {}.", market.symbol),
+            Self::Recipient if valid_address(answer) => return format!("Recipient: {answer}"),
             Self::MinimumOutput => {
-                let mut parts = decimal.split_whitespace();
+                let mut parts = answer.split_whitespace();
                 if let Some(amount) = parts.next() {
                     let symbol = parts.next();
                     if parts.next().is_none()
@@ -66,11 +67,11 @@ impl OrderField {
                     }
                 }
             }
-            Self::InputAmount if units(decimal, INPUT_DECIMALS).is_ok() => {
-                return format!("Input amount: {decimal} GNOT.");
+            Self::InputAmount if units(answer, INPUT_DECIMALS).is_ok() => {
+                return format!("Input amount: {answer} GNOT.");
             }
-            Self::Split if units(decimal, 2).is_ok() => {
-                return format!("Send {decimal}% of the actual output to the recipient.");
+            Self::Split if units(answer, 2).is_ok() => {
+                return format!("Send {answer}% of the actual output to the recipient.");
             }
             _ => {}
         }

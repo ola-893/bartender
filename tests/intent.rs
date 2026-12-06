@@ -78,7 +78,9 @@ fn clarifications_add_only_the_term_the_user_answered() {
     draft.minimum_output = None;
     let problem = draft.check(&request.text, &market).unwrap_err();
     assert_eq!(problem.field, Some(OrderField::Recipient));
-    request.text.push_str(&format!("\n{RECIPIENT}"));
+    let answer = OrderField::Recipient.reply_evidence(RECIPIENT, &market);
+    assert_eq!(answer, format!("Recipient: {RECIPIENT}"));
+    request.text.push_str(&format!("\n{answer}"));
     draft.recipient = Some(RECIPIENT.into());
     let problem = draft.check(&request.text, &market).unwrap_err();
     assert_eq!(problem.field, Some(OrderField::MinimumOutput));

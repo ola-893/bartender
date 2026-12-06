@@ -6,7 +6,7 @@ The pack supports native test GNOT into GNS on Onyx. The local simulation calls 
 
 ## Try the complete flow locally
 
-You need Rust and its WASM target, `wasm-pack`, [Ollama](https://ollama.com/), and the Gno v1.8.1 `gnodev` and `gnokey` binaries from the [official release](https://github.com/gnolang/gno/releases/tag/v1.8.1).
+You need Rust and its WASM target, `wasm-pack`, and [Ollama](https://ollama.com/). The local chain and CLI signing examples also use the Gno v1.8.1 `gnodev` and `gnokey` binaries from the [official release](https://github.com/gnolang/gno/releases/tag/v1.8.1). To use Adena on the public testnet, follow [Reproduce on Onyx](#reproduce-on-onyx) after starting Ollama.
 
 ```sh
 rustup target add wasm32-unknown-unknown
@@ -113,9 +113,10 @@ Both wallets started with zero GNS, and the post-settlement balances matched the
 
 ### Reproduce on Onyx
 
-Run the following after building the Web interface and starting Ollama as described above. You can use the public realm with your own funded Onyx wallet and a distinct recipient.
+From your Bartender checkout, run the following with Ollama running and `qwen2.5:1.5b` installed. You can use the public realm with your own funded Onyx wallet and a distinct recipient.
 
 ```sh
+wasm-pack build --release --no-opt --target web --out-dir platforms/web/pkg
 BARTENDER_CHAIN=onyx-1 \
   BARTENDER_REALM=gno.land/r/g140slt64r9dwj8v847czzwevp6qnnsulyjscwj2/intent \
   BARTENDER_FEE_ESTIMATE_UGNOT=180000 \
