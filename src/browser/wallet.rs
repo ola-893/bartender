@@ -36,7 +36,10 @@ async fn call(method: &str, argument: Option<JsValue>) -> Result<Value, String> 
         .ok_or("Adena returned an invalid response.")?;
     let response: Value =
         serde_json::from_str(&encoded).map_err(|_| "Adena returned an invalid response.")?;
-    if response.get("code").and_then(Value::as_u64) != Some(0) {
+    // The site's Adena permission can outlive a reload or network switch.
+    let already_connected = method == "AddEstablish"
+        && response.get("type").and_then(Value::as_str) == Some("ALREADY_CONNECTED");
+    if response.get("code").and_then(Value::as_u64) != Some(0) && !already_connected {
         let error = response
             .get("message")
             .and_then(Value::as_str)

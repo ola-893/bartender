@@ -63,7 +63,25 @@ Return to Bartender and choose **Check settlement** if needed. The browser shows
 
 The configured market is GnoSwap’s 0.30% pool `gno.land/r/gnoland/wugnot.wugnot:gno.land/r/gnoswap/gns.GNS:3000`. GNS has six decimals. Use **GNS** or its full token key in the prompt. A generic “Token X” on Onyx prompts clarification instead of picking an asset.
 
-### Confirmed swap and split
+### Confirmed browser swap and split
+
+On December 6, 2026, local Ollama (`qwen2.5:1.5b`) interpreted the order in Chrome. Bartender showed the quote and reviewed terms, then opened Adena 1.23.1 to sign and broadcast the batch on `onyx-1`. Bartender displayed **Tab settled** after reading the realm receipt.
+
+| Onyx result | Value |
+| --- | --- |
+| Realm | [Public Bartender realm](https://onyx.testnets.gno.land/r/g140slt64r9dwj8v847czzwevp6qnnsulyjscwj2/intent) |
+| Transaction | [`8E7E7629253CBC4D6E3F0BB208708F03DF62D54203AD5FA581F149318E1C2F64`](https://rpc.onyx.testnets.gno.land/tx?hash=0x8E7E7629253CBC4D6E3F0BB208708F03DF62D54203AD5FA581F149318E1C2F64) |
+| Block and receipt ID | `1661039` · `5496c9f009af4d0c890839fa363a5317` |
+| Input and minimum output | 0.1 test GNOT · 0.4 GNS |
+| Actual output | 0.425457 GNS |
+| Sent to `g1qqarrvq4jfs6y7ml3dalmcctkqq3suzppxapre` | 0.085091 GNS |
+| Kept by `g1xmueyddxamdlfkhjhdrjlh3g88lfdk8nk740pc` | 0.340366 GNS |
+| Gas used and fee | 140,336,792 gas · 0.154371 test GNOT |
+| Net storage deposit | 0.2969 test GNOT |
+
+The recipient’s balance went from 0.085093 to 0.170184 GNS. The signer’s balance went from 0 to 0.340366 GNS. Both increases matched the receipt and the token transfer events. The signer kept the rounding remainder.
+
+### Earlier gnokey swap and split
 
 On December 6, 2026, Bartender used local Ollama (`qwen2.5:1.5b`) to prepare an order for **0.1 GNOT** with a minimum of **0.4 GNS** and a **20%** split. The browser exported the reviewed batch, `gnokey` signed it, and Bartender confirmed the matching realm receipt after broadcast.
 
@@ -92,10 +110,22 @@ BARTENDER_CHAIN=onyx-1 \
   cargo run --locked --bin bartender
 ```
 
-1. Open [Bartender](http://127.0.0.1:8787), go to **Cellar**, select **Use gnokey instead**, and enter your Onyx address. Go back to **Order**.
-2. Enter: “Barter 0.1 test GNOT for GNS. Send 20% of the actual output to RECIPIENT_ADDRESS and keep the rest. Minimum output: 0.4 GNS.” Replace `RECIPIENT_ADDRESS` with the full address.
-3. Select **Get quote**. Review the signer, recipient, expected output, minimum, expiry, and gas budget. Select **Settle up with gnokey** to export the exact reviewed batch.
-4. Query your account number and sequence, sign the file, then dry-run and broadcast it before the quote expires. If a quote expires, request a fresh one in Bartender.
+1. In Adena, unlock a funded test wallet, open **Settings → Change Network**, and enable **Testnet Mode**. Select **Onyx** and check the chain ID `onyx-1`. [Adena network settings](https://docs.adena.app/user-guide/sidebar-menu/settings/change-network)
+2. Open **Cellar** and select **Connect Adena**. Approve the site connection if Adena asks, then go back to **Order**. [Open Bartender](http://127.0.0.1:8787)
+3. Replace `RECIPIENT_ADDRESS` with a distinct Gno address and enter “Barter 0.1 test GNOT for GNS. Send 20% of the actual output to RECIPIENT_ADDRESS and keep the rest. Minimum output is 0.4 GNS.”
+4. Select **Get quote** and review the signer, recipient, minimum output, split, expiry, and estimated fee. Select **Settle up in Adena**, review the wallet’s fee and storage deposit, and approve before the order expires.
+5. Close Adena’s result window and wait for **Tab settled**. If the receipt is still pending, select **Check settlement**.
+
+Read the confirmed browser receipt directly from Onyx.
+
+```sh
+gnokey query vm/qeval -remote https://rpc.onyx.testnets.gno.land:443 -data \
+  'gno.land/r/g140slt64r9dwj8v847czzwevp6qnnsulyjscwj2/intent.Receipt("g1xmueyddxamdlfkhjhdrjlh3g88lfdk8nk740pc","5496c9f009af4d0c890839fa363a5317")'
+```
+
+#### Use gnokey to sign
+
+In **Cellar**, select **Use gnokey instead** and enter your Onyx address. Return to **Order**, use the same prompt, and select **Settle up with gnokey** after reviewing the quote. Query the account number and sequence, then sign, simulate, and broadcast the exported batch before it expires.
 
 ```sh
 gnokey query "auth/accounts/YOUR_SIGNER_ADDRESS" -remote https://rpc.onyx.testnets.gno.land:443
@@ -105,14 +135,7 @@ gnokey broadcast -dry-run -remote https://rpc.onyx.testnets.gno.land:443 /path/t
 gnokey broadcast -remote https://rpc.onyx.testnets.gno.land:443 /path/to/bartender-NONCE.json
 ```
 
-5. Select **Check settlement** in Bartender to read the matching receipt. You can also query the confirmed example directly, without a key.
-
-```sh
-gnokey query vm/qeval -remote https://rpc.onyx.testnets.gno.land:443 -data \
-  'gno.land/r/g140slt64r9dwj8v847czzwevp6qnnsulyjscwj2/intent.Receipt("g140slt64r9dwj8v847czzwevp6qnnsulyjscwj2","d9541a370be54b3fb1181576c4fa7e83")'
-```
-
-The Onyx run used gnokey. Adena's extension approval flow remains unverified.
+Select **Check settlement** in Bartender to read the matching receipt.
 
 ### Deploy your own realm
 
