@@ -1,5 +1,5 @@
 use bartender::intent::{
-    units, Draft, InterpretRequest, Market, Review, GNS, LOCAL, LOCAL_REALM, WRAPPED,
+    units, Draft, InterpretRequest, Market, OrderField, Review, GNS, LOCAL, LOCAL_REALM, WRAPPED,
 };
 use bartender::workflow::Stage;
 
@@ -64,6 +64,45 @@ fn token_x_does_not_silently_select_the_onyx_market() {
         .resolve(&request(), &config, 100, "a".repeat(32))
         .unwrap_err()
         .contains("Clarify"));
+}
+
+#[test]
+fn clarifications_add_only_the_term_the_user_answered() {
+    let market = market();
+    let mut draft = draft();
+    let mut request = InterpretRequest {
+        text: "Swap 10 GNOT for Token X. Send 20% of the output.".into(),
+        signer: String::new(),
+    };
+    draft.recipient = None;
+    draft.minimum_output = None;
+    let problem = draft.check(&request.text, &market).unwrap_err();
+    assert_eq!(problem.field, Some(OrderField::Recipient));
+    request.text.push_str(&format!("\n{RECIPIENT}"));
+    draft.recipient = Some(RECIPIENT.into());
+    let problem = draft.check(&request.text, &market).unwrap_err();
+    assert_eq!(problem.field, Some(OrderField::MinimumOutput));
+    assert_eq!(OrderField::Recipient.reply_evidence("24", &market), "24");
+    assert_eq!(
+        OrderField::MinimumOutput.reply_evidence("0.1 GNOT", &market),
+        "0.1 GNOT"
+    );
+    let answer = OrderField::MinimumOutput.reply_evidence("24", &market);
+    request.text.push_str(&format!("\n{answer}"));
+    draft.minimum_output = Some("24".into());
+    assert!(draft.check(&request.text, &market).is_ok());
+    assert!(draft
+        .clone()
+        .resolve(&request, &market, 100, "a".repeat(32))
+        .is_err());
+    request.signer = SIGNER.into();
+    let terms = draft
+        .resolve(&request, &market, 100, "a".repeat(32))
+        .unwrap();
+    assert_eq!(terms.input_amount, 10_000_000);
+    assert_eq!(terms.minimum_output, 24_000_000);
+    assert_eq!(terms.split_bps, 2000);
+    assert_eq!(terms.recipient, RECIPIENT);
 }
 
 #[test]

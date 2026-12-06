@@ -55,13 +55,22 @@ impl From<BartenderScreen> for Widget {
         };
         let order_offset =
             (height * if narrow { 0.06 } else { 0.115 }).clamp(theme.spacing.l, 110.0);
+        let conversation_height = (height
+            - theme.spacing.l
+            - theme.spacing.xl
+            - theme.spacing.xxl
+            - if narrow { 110.0 } else { 64.0 })
+        .max(320.0);
         let route = view.env().current_route.pathname.trim_end_matches('/');
         let page = match route {
             "/chalkboard" => Page::Chalkboard,
             "/cellar" => Page::Cellar,
             _ => Page::Order,
         };
-        let route_width = if page == Page::Order && matches!(view.state().stage, Stage::Draft) {
+        let route_width = if page == Page::Order
+            && view.state().conversation.is_empty()
+            && matches!(view.state().stage, Stage::Draft)
+        {
             order_width
         } else {
             content_width
@@ -72,6 +81,7 @@ impl From<BartenderScreen> for Widget {
                 width: content_width,
                 illustrated_width: order_width,
                 offset: order_offset,
+                conversation_height,
             })
             .route(Page::Chalkboard.path(), || Chalkboard)
             .route(Page::Cellar.path(), || Cellar)
@@ -79,6 +89,7 @@ impl From<BartenderScreen> for Widget {
                 width: content_width,
                 illustrated_width: order_width,
                 offset: order_offset,
+                conversation_height,
             });
         Scroll {
             width: Some(width),
@@ -213,6 +224,7 @@ struct OrderPage {
     width: f32,
     illustrated_width: f32,
     offset: f32,
+    conversation_height: f32,
 }
 
 impl From<OrderPage> for Widget {
@@ -221,8 +233,8 @@ impl From<OrderPage> for Widget {
         let theme = &view.env().theme.tokens;
         let state = view.state();
         let mut children = Vec::new();
-        let draft = matches!(state.stage, Stage::Draft);
-        if draft {
+        let landing = state.conversation.is_empty() && matches!(state.stage, Stage::Draft);
+        if landing {
             let network = match state.market.as_ref() {
                 Some(market) if market.chain == LOCAL => "local",
                 Some(_) => "onyx",
@@ -244,9 +256,12 @@ impl From<OrderPage> for Widget {
             ]);
         }
         children.push(
-            Container::new(OrderPanel { width: page.width })
-                .width(page.width)
-                .into(),
+            Container::new(OrderPanel {
+                width: page.width,
+                conversation_height: page.conversation_height,
+            })
+            .width(page.width)
+            .into(),
         );
         let column = Container::new(Column {
             gap: Some(theme.spacing.m),
@@ -255,7 +270,7 @@ impl From<OrderPage> for Widget {
             ..Default::default()
         })
         .width(page.width);
-        if draft {
+        if landing {
             LandingIllustration {
                 content: column.into(),
                 content_width: page.width,

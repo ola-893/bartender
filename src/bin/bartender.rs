@@ -111,7 +111,7 @@ mod server {
         if let Err(error) = same_host(&app, &headers, true) {
             return error.into_response();
         }
-        if !bartender::intent::valid_address(&request.signer) {
+        if !request.signer.is_empty() && !bartender::intent::valid_address(&request.signer) {
             return invalid("Connect a wallet with a valid Gno address.".into());
         }
         match app.model.interpret(&request.text).await {

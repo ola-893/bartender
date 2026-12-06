@@ -65,6 +65,7 @@ impl LocalModel {
                     "Use plain decimal strings for amounts and percentage, e.g. \"10\", \"24\", \"20\". ",
                     "minimum_output is the explicit minimum TOTAL output before splitting. Never infer a minimum from a target or quote. ",
                     "Use null for each missing or ambiguous field. 'this wallet' without a literal address means null. ",
+                    "The order may span several lines from the same user. Keep earlier details unless the user explicitly updates them. ",
                     "For an unsupported action or extra condition set unsupported to a short reason, otherwise null. ",
                     "Do not add, normalize, or guess a token, amount, percentage, or address. ",
                     "Example: 'Swap 10 testnet GNOT for Token X. Send 20% to this wallet and keep the rest. Only proceed if at least 24 Token X.' ",

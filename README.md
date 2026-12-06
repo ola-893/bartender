@@ -17,6 +17,8 @@ ollama serve
 
 If the Ollama app is already running, skip `ollama serve`. Bartender defaults to `http://127.0.0.1:11434/v1` and `qwen2.5:1.5b`. Set `BARTENDER_MODEL_URL` and `BARTENDER_MODEL` for a different loopback OpenAI-compatible endpoint and installed model. For example, use `http://127.0.0.1:1234/v1` for a configured LM Studio server. The endpoint must support schema-formatted chat responses. Bartender uses no API key.
 
+Each **Send** passes the current order and its follow-ups to the local model for structured intent extraction. You can start before connecting a wallet. If a term is missing, Bartender asks for it in the same conversation. For example, when asked for the minimum output, reply with `0.4` to set a 0.4 GNS minimum on Onyx.
+
 Create a **disposable local wallet** and use its public address in `-add-account`. This keeps it separate from your other wallet data.
 
 ```sh
@@ -39,7 +41,7 @@ Open [http://127.0.0.1:8787](http://127.0.0.1:8787). Connect Adena to `bartender
 
 > Swap 10 testnet GNOT for Token X. Send 20% of what I receive to g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5 and keep the rest. Only proceed if the swap returns at least 24 Token X.
 
-Choose **Get quote**. Review the exact token paths, amounts, holdback, wallet addresses, expiry, realm, and estimated fee. With Adena, use **Settle up in Adena** to open the wallet prompt. With gnokey, choose **Settle up with gnokey** to download the unsigned transaction, then sign and broadcast the downloaded file. Use the current account number and sequence from the query. Each fresh account starts with sequence zero.
+Choose **Send** and answer any follow-up questions. When the terms are complete, Bartender quotes the order with a connected wallet. If you use **Connect to get a quote**, Bartender opens the quote after Adena connects. With gnokey, return to **Order** and select **Get quote** after entering your public address. Review the exact token paths, amounts, holdback, wallet addresses, expiry, realm, and estimated fee. With Adena, use **Settle up in Adena** to open the wallet prompt. With gnokey, choose **Settle up with gnokey** to download the unsigned transaction, then sign and broadcast the downloaded file. Use the current account number and sequence from the query. Each fresh account starts with sequence zero.
 
 ```sh
 gnokey query "auth/accounts/YOUR_SIGNER_ADDRESS" -remote http://127.0.0.1:27657
@@ -113,7 +115,7 @@ BARTENDER_CHAIN=onyx-1 \
 1. In Adena, unlock a funded test wallet, open **Settings → Change Network**, and enable **Testnet Mode**. Select **Onyx** and check the chain ID `onyx-1`. [Adena network settings](https://docs.adena.app/user-guide/sidebar-menu/settings/change-network)
 2. Open **Cellar** and select **Connect Adena**. Approve the site connection if Adena asks, then go back to **Order**. [Open Bartender](http://127.0.0.1:8787)
 3. Replace `RECIPIENT_ADDRESS` with a distinct Gno address and enter “Barter 0.1 test GNOT for GNS. Send 20% of the actual output to RECIPIENT_ADDRESS and keep the rest. Minimum output is 0.4 GNS.”
-4. Select **Get quote** and review the signer, recipient, minimum output, split, expiry, and estimated fee. Select **Settle up in Adena**, review the wallet’s fee and storage deposit, and approve before the order expires.
+4. Select **Send**, answer any follow-up, and review the signer, recipient, minimum output, split, expiry, and estimated fee on the quote. Select **Settle up in Adena**, review the wallet’s fee and storage deposit, and approve before the order expires.
 5. Close Adena’s result window and wait for **Tab settled**. If the receipt is still pending, select **Check settlement**.
 
 Read the confirmed browser receipt directly from Onyx.

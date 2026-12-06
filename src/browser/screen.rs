@@ -7,6 +7,7 @@ use crate::workflow::Stage;
 
 pub(super) struct OrderPanel {
     pub width: f32,
+    pub conversation_height: f32,
 }
 
 impl From<OrderPanel> for Widget {
@@ -14,7 +15,7 @@ impl From<OrderPanel> for Widget {
         let (ctx, view) = fission::build::current::<AppState>();
         let state = view.state();
         let theme = &view.env().theme.tokens;
-        let body = match &state.stage {
+        let body: Widget = match &state.stage {
             Stage::Draft => Widget::from(IntentForm),
             Stage::Interpreting => progress("interpreting"),
             Stage::Quoting => progress("quoting"),
@@ -117,6 +118,9 @@ impl From<OrderPanel> for Widget {
             .into(),
         };
         let mut children = Vec::new();
+        if !state.conversation.is_empty() {
+            children.push(super::conversation::Conversation.into());
+        }
         if let Some(error) = &state.error {
             children.push(
                 Text::new(error.clone())
@@ -125,22 +129,46 @@ impl From<OrderPanel> for Widget {
                     .into(),
             );
         }
+        let chatting = !state.conversation.is_empty()
+            && matches!(
+                state.stage,
+                Stage::Draft | Stage::Interpreting | Stage::Quoting
+            );
+        if chatting {
+            if !matches!(state.stage, Stage::Draft) {
+                children.push(body);
+            }
+            return Container::new(Column {
+                gap: Some(theme.spacing.m),
+                children: widgets![
+                    Scroll {
+                        id: Some(WidgetId::explicit(super::conversation::TRANSCRIPT)),
+                        height: Some(panel.conversation_height - 156.0),
+                        child: Some(
+                            Column {
+                                gap: Some(theme.spacing.m),
+                                children,
+                                ..Default::default()
+                            }
+                            .into()
+                        ),
+                        show_scrollbar: false,
+                        semantic_label: Some(translated(view.env(), "conversation")),
+                        ..Default::default()
+                    },
+                    IntentForm,
+                ],
+                ..Default::default()
+            })
+            .into();
+        }
         children.push(body);
         let column = Column {
             gap: Some(theme.spacing.m),
             children,
             ..Default::default()
         };
-        if matches!(state.stage, Stage::Draft) {
-            column.into()
-        } else {
-            Container::new(column)
-                .bg(theme.colors.surface)
-                .border(theme.colors.border, 1.0)
-                .padding_all(theme.spacing.l)
-                .border_radius(theme.radii.large)
-                .into()
-        }
+        column.into()
     }
 }
 
@@ -152,18 +180,24 @@ impl From<IntentForm> for Widget {
         let state = view.state();
         let theme = &view.env().theme.tokens;
         let has_request = !state.text.trim().is_empty();
-        let disabled = state.market.is_none() || !has_request;
+        let ready = state.pending_quote.is_some();
+        let busy = !matches!(state.stage, Stage::Draft);
+        let disabled =
+            busy || state.market.is_none() || state.connecting || (!has_request && !ready);
         let connected = tavern::signer(state).is_some();
-        let (label, submit) = if connected {
-            ("prepare", ctx.bind(Prepare, reduce!(prepare)))
+        let (label, submit) = if ready && !has_request && !connected {
+            (
+                "connect_to_quote",
+                ctx.bind(ConnectForQuote, reduce!(connect_for_quote)),
+            )
         } else {
             (
-                if has_request {
-                    "connect_to_quote"
-                } else {
+                if ready && !has_request {
                     "prepare"
+                } else {
+                    "send_order"
                 },
-                ctx.bind(tavern::Go(tavern::Page::Cellar), reduce!(tavern::go)),
+                ctx.bind(Prepare, reduce!(prepare)),
             )
         };
         let quote = Button {
@@ -183,9 +217,14 @@ impl From<IntentForm> for Widget {
             id: Some(WidgetId::explicit("bartender.request")),
             semantics_identifier: Some("bartender.request".into()),
             value: state.text.clone(),
-            placeholder: Some(tr("request")),
+            placeholder: Some(tr(if state.conversation.is_empty() {
+                "request"
+            } else {
+                "reply"
+            })),
             on_input: Some(ctx.bind(EditIntent, reduce!(edit_intent))),
             multiline: true,
+            read_only: busy,
             height: Some(74.0),
             borderless: true,
             padding: Some([
@@ -207,8 +246,22 @@ impl From<IntentForm> for Widget {
             children: widgets![
                 field,
                 Row {
+                    gap: Some(theme.spacing.xs),
                     justify_content: JustifyContent::End,
-                    children: widgets![quote],
+                    children: widgets![
+                        if state.conversation.is_empty() {
+                            empty()
+                        } else {
+                            action(
+                                "new",
+                                "start-over",
+                                ctx.bind(NewConversation, reduce!(new_conversation)),
+                                busy,
+                                true,
+                            )
+                        },
+                        quote
+                    ],
                     ..Default::default()
                 },
             ],
@@ -218,21 +271,26 @@ impl From<IntentForm> for Widget {
         .bg(theme.colors.surface)
         .border(theme.colors.border, 1.0)
         .border_radius(theme.radii.large);
+        let examples = state.conversation.is_empty().then(|| Row {
+            gap: Some(theme.spacing.xs),
+            wrap: FlexWrap::Wrap,
+            justify_content: JustifyContent::Center,
+            children: widgets![
+                prompt_chip("prompt_split", "prompt-split", tavern::Prompt::Split),
+                prompt_chip("prompt_small", "prompt-small", tavern::Prompt::Small),
+                prompt_chip("prompt_half", "prompt-half", tavern::Prompt::Half),
+                super::cellar::Keg,
+            ],
+            ..Default::default()
+        });
         Column {
             gap: Some(theme.spacing.m),
             children: widgets![
                 composer,
-                Row {
-                    gap: Some(theme.spacing.xs),
-                    wrap: FlexWrap::Wrap,
-                    justify_content: JustifyContent::Center,
-                    children: widgets![
-                        prompt_chip("prompt_split", "prompt-split", tavern::Prompt::Split),
-                        prompt_chip("prompt_small", "prompt-small", tavern::Prompt::Small),
-                        prompt_chip("prompt_half", "prompt-half", tavern::Prompt::Half),
-                        super::cellar::Keg,
-                    ],
-                    ..Default::default()
+                if let Some(examples) = examples {
+                    examples.into()
+                } else {
+                    empty()
                 },
             ],
             ..Default::default()

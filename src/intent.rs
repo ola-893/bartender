@@ -36,6 +36,77 @@ pub struct Draft {
     pub unsupported: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OrderField {
+    InputToken,
+    OutputToken,
+    Recipient,
+    InputAmount,
+    MinimumOutput,
+    Split,
+}
+
+impl OrderField {
+    /// A bare number is explicit when it answers a specific question.
+    pub fn reply_evidence(self, reply: &str, market: &Market) -> String {
+        let decimal = reply.trim().trim_end_matches('.');
+        let agrees = matches!(decimal.to_lowercase().as_str(), "yes" | "sí");
+        match self {
+            Self::InputToken if agrees => return "Input token: GNOT.".into(),
+            Self::OutputToken if agrees => return format!("Output token: {}.", market.symbol),
+            Self::MinimumOutput => {
+                let mut parts = decimal.split_whitespace();
+                if let Some(amount) = parts.next() {
+                    let symbol = parts.next();
+                    if parts.next().is_none()
+                        && symbol.is_none_or(|symbol| symbol.eq_ignore_ascii_case(&market.symbol))
+                        && units(amount, market.decimals).is_ok()
+                    {
+                        return format!("Minimum output: {amount} {}.", market.symbol);
+                    }
+                }
+            }
+            Self::InputAmount if units(decimal, INPUT_DECIMALS).is_ok() => {
+                return format!("Input amount: {decimal} GNOT.");
+            }
+            Self::Split if units(decimal, 2).is_ok() => {
+                return format!("Send {decimal}% of the actual output to the recipient.");
+            }
+            _ => {}
+        }
+        reply.to_owned()
+    }
+}
+
+#[derive(Debug)]
+pub struct OrderProblem {
+    pub field: Option<OrderField>,
+    pub message: String,
+}
+
+impl OrderProblem {
+    fn field(field: OrderField, message: impl Into<String>) -> Self {
+        Self {
+            field: Some(field),
+            message: message.into(),
+        }
+    }
+
+    fn unsupported(message: impl Into<String>) -> Self {
+        Self {
+            field: None,
+            message: message.into(),
+        }
+    }
+}
+
+struct SwapAmounts {
+    input: u64,
+    minimum: u64,
+    split_bps: u64,
+    recipient: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Terms {
     pub chain: String,
@@ -97,6 +168,10 @@ pub struct Receipt {
 }
 
 impl Draft {
+    pub fn check(&self, text: &str, market: &Market) -> Result<(), OrderProblem> {
+        self.validate(text, market).map(|_| ())
+    }
+
     pub fn resolve(
         self,
         request: &InterpretRequest,
@@ -104,54 +179,93 @@ impl Draft {
         now: u64,
         nonce: String,
     ) -> Result<Terms, String> {
+        let amounts = self
+            .validate(&request.text, market)
+            .map_err(|problem| problem.message)?;
+        if !valid_address(&request.signer) || amounts.recipient == request.signer {
+            return Err("Connect a valid signer and specify a different recipient.".into());
+        }
+        Ok(Terms {
+            chain: market.chain.clone(),
+            realm: market.realm.clone(),
+            signer: request.signer.clone(),
+            input_path: market.input_path.clone(),
+            output_path: market.token_path.clone(),
+            output_symbol: market.symbol.clone(),
+            output_decimals: market.decimals,
+            input_amount: amounts.input,
+            minimum_output: amounts.minimum,
+            split_bps: amounts.split_bps,
+            recipient: amounts.recipient,
+            fee_tier: market.fee_tier,
+            expires_at: now + EXPIRY_SECONDS,
+            nonce,
+        })
+    }
+
+    fn validate(&self, evidence: &str, market: &Market) -> Result<SwapAmounts, OrderProblem> {
+        use OrderField::*;
         if self.unsupported.is_some() {
-            return Err("Use one exact-input swap and one percentage split. Remove other conditions and try again.".into());
+            return Err(OrderProblem::unsupported("Use one exact-input swap and one percentage split. Remove other conditions and try again."));
         }
-        let input = required(self.input_token, "the input token (GNOT)")?;
+        let input = required(&self.input_token, InputToken, "the input token (GNOT)")?;
         if !input.eq_ignore_ascii_case("gnot") {
-            return Err("This pack accepts native test GNOT as input. Specify GNOT.".into());
-        }
-        let output = required(self.output_token, "the output token")?;
-        if (!output.eq_ignore_ascii_case(&market.symbol) && output != market.token_path)
-            || !request
-                .text
-                .to_ascii_lowercase()
-                .contains(&output.to_ascii_lowercase())
-        {
-            return Err(format!(
-                "Clarify the output token. This pack quotes {} at {} on {}. Use its symbol or exact path if that is the token you mean.",
-                market.symbol, market.token_path, market.chain
+            return Err(OrderProblem::field(
+                InputToken,
+                "This pack accepts native test GNOT as input. Specify GNOT.",
             ));
         }
-        let recipient = required(self.recipient, "the split recipient's full g1 address")?;
-        if !valid_address(&recipient)
-            || !request
-                .text
+        let output = required(&self.output_token, OutputToken, "the output token")?;
+        let text = evidence.to_ascii_lowercase();
+        if (!output.eq_ignore_ascii_case(&market.symbol) && output != market.token_path)
+            || !text.contains(&output.to_ascii_lowercase())
+        {
+            return Err(OrderProblem::field(OutputToken, format!(
+                "Clarify the output token. This pack quotes {} at {} on {}. Use its symbol or exact path if that is the token you mean.",
+                market.symbol, market.token_path, market.chain
+            )));
+        }
+        let recipient = required(
+            &self.recipient,
+            Recipient,
+            "the split recipient's full g1 address",
+        )?;
+        if !valid_address(recipient)
+            || !evidence
                 .split(|ch: char| !ch.is_ascii_alphanumeric())
                 .any(|word| word == recipient)
         {
-            return Err("Paste the recipient's full, valid g1 address into your request.".into());
-        }
-        if !valid_address(&request.signer) || recipient == request.signer {
-            return Err("Connect a valid signer and specify a different recipient.".into());
+            return Err(OrderProblem::field(
+                Recipient,
+                "Paste the recipient's full, valid g1 address into your request.",
+            ));
         }
         let input_amount = units(
-            &required(self.input_amount, "the GNOT amount")?,
+            required(&self.input_amount, InputAmount, "the GNOT amount")?,
             INPUT_DECIMALS,
-        )?;
+        )
+        .map_err(|error| OrderProblem::field(InputAmount, error))?;
         let minimum_output = units(
-            &required(self.minimum_output, "the minimum output")?,
+            required(&self.minimum_output, MinimumOutput, "the minimum output")?,
             market.decimals,
-        )?;
-        let split_bps = units(&required(self.split_percent, "the percentage to send")?, 2)?;
-        let text = request.text.to_ascii_lowercase();
+        )
+        .map_err(|error| OrderProblem::field(MinimumOutput, error))?;
+        let split_bps = units(
+            required(&self.split_percent, Split, "the percentage to send")?,
+            2,
+        )
+        .map_err(|error| OrderProblem::field(Split, error))?;
         if !text.contains("gnot") || !mentions_amount(&text, input_amount, INPUT_DECIMALS) {
-            return Err("State the amount in GNOT using digits, such as 10 GNOT.".into());
+            return Err(OrderProblem::field(
+                InputAmount,
+                "State the amount in GNOT using digits, such as 10 GNOT.",
+            ));
         }
         if !explicit_minimum(&text, minimum_output, market.decimals) {
-            return Err(
-                "State the minimum output explicitly, for example “at least 24 GNS”.".into(),
-            );
+            return Err(OrderProblem::field(
+                MinimumOutput,
+                "State the minimum output explicitly, for example “at least 24 GNS”.",
+            ));
         }
         if !text
             .split('%')
@@ -162,34 +276,32 @@ impl Draft {
                 .take(text.matches(" percent").count())
                 .any(|part| trailing_amount(part, split_bps, 2))
         {
-            return Err(
-                "State the recipient’s percentage explicitly, for example “send 20%”.".into(),
-            );
+            return Err(OrderProblem::field(
+                Split,
+                "State the recipient’s percentage explicitly, for example “send 20%”.",
+            ));
         }
         if input_amount < 1000 || minimum_output == 0 || !(1..BPS).contains(&split_bps) {
-            return Err(
-                "Use at least 0.001 GNOT, a positive minimum, and a split from 0.01% to 99.99%."
-                    .into(),
-            );
+            let field = if input_amount < 1000 {
+                InputAmount
+            } else if minimum_output == 0 {
+                MinimumOutput
+            } else {
+                Split
+            };
+            return Err(OrderProblem::field(
+                field,
+                "Use at least 0.001 GNOT, a positive minimum, and a split from 0.01% to 99.99%.",
+            ));
         }
         if split(minimum_output, split_bps) == 0 {
-            return Err("Increase the minimum output or split so the recipient gets at least one base unit at the minimum.".into());
+            return Err(OrderProblem::field(Split, "Increase the minimum output or split so the recipient gets at least one base unit at the minimum."));
         }
-        Ok(Terms {
-            chain: market.chain.clone(),
-            realm: market.realm.clone(),
-            signer: request.signer.clone(),
-            input_path: market.input_path.clone(),
-            output_path: market.token_path.clone(),
-            output_symbol: market.symbol.clone(),
-            output_decimals: market.decimals,
-            input_amount,
-            minimum_output,
+        Ok(SwapAmounts {
+            input: input_amount,
+            minimum: minimum_output,
             split_bps,
-            recipient,
-            fee_tier: market.fee_tier,
-            expires_at: now + EXPIRY_SECONDS,
-            nonce,
+            recipient: recipient.to_owned(),
         })
     }
 }
@@ -237,11 +349,18 @@ fn explicit_minimum(text: &str, amount: u64, decimals: u32) -> bool {
     })
 }
 
-fn required(value: Option<String>, field: &str) -> Result<String, String> {
+fn required<'a>(
+    value: &'a Option<String>,
+    field: OrderField,
+    label: &str,
+) -> Result<&'a str, OrderProblem> {
     value
-        .filter(|value| !value.trim().is_empty())
-        .map(|value| value.trim().to_owned())
-        .ok_or_else(|| format!("Please specify {field} in your request."))
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| {
+            OrderProblem::field(field, format!("Please specify {label} in your request."))
+        })
 }
 
 pub fn valid_address(value: &str) -> bool {

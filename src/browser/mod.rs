@@ -1,5 +1,6 @@
 mod activity;
 mod cellar;
+mod conversation;
 mod history;
 mod landing_art;
 mod screen;
@@ -19,6 +20,7 @@ use crate::intent::{
     WalletBalances,
 };
 use crate::workflow::Stage;
+use conversation::OrderTurn;
 use shell::BartenderScreen;
 use tavern::{LedgerFilter, Read};
 use wallet::Account;
@@ -33,6 +35,9 @@ pub struct AppState {
     cli_mode: bool,
     exported: bool,
     text: String,
+    conversation: Vec<OrderTurn>,
+    pending_quote: Option<QuoteRequest>,
+    quote_after_connect: bool,
     stage: Stage,
     error: Option<String>,
     connecting: bool,
@@ -150,6 +155,10 @@ fn wallet_connected(state: &mut AppState, ctx: &mut ReducerContext<AppState>) {
     }
     state.account = Some(account);
     tavern::load_balances(state, ctx);
+    if std::mem::take(&mut state.quote_after_connect) {
+        ctx.effects.navigate(tavern::Page::Order.path());
+        quote_order(state, ctx);
+    }
 }
 
 #[fission_reducer(WalletFailed)]
@@ -171,30 +180,41 @@ fn edit_intent(state: &mut AppState, ctx: &mut ReducerContext<AppState>) {
 #[fission_reducer(Prepare)]
 fn prepare(state: &mut AppState, ctx: &mut ReducerContext<AppState>) {
     let Some(market) = &state.market else { return };
-    if !matches!(state.stage, Stage::Draft) || state.text.trim().is_empty() {
+    if !matches!(state.stage, Stage::Draft) || state.connecting {
         return;
     }
-    let signer = if state.cli_mode {
-        let signer = state.cli_address.trim();
-        if !crate::intent::valid_address(signer) {
-            state.error = Some("Enter the public g1 address of your gnokey account.".into());
-            return;
+    if state.text.trim().is_empty() {
+        if state.pending_quote.is_some() {
+            quote_order(state, ctx);
         }
-        signer.to_owned()
-    } else {
-        let Some(account) = &state.account else {
-            return;
-        };
-        if account.chain != market.chain {
-            return;
-        }
-        account.address.clone()
-    };
+        return;
+    }
+    let turn = OrderTurn::new(
+        state.text.trim().to_owned(),
+        state.conversation.last(),
+        market,
+    );
+    let text = state
+        .conversation
+        .iter()
+        .map(|entry| entry.evidence.as_str())
+        .chain(std::iter::once(turn.evidence.as_str()))
+        .collect::<Vec<_>>()
+        .join("\n");
+    if text.len() > 4096 {
+        state.error =
+            Some("This order is too long. Start a new order with the current details.".into());
+        return;
+    }
+    state.conversation.push(turn);
+    state.pending_quote = None;
+    state.text.clear();
     state.stage = Stage::Interpreting;
     state.error = None;
+    conversation::show_latest(ctx);
     let request = InterpretRequest {
-        text: state.text.clone(),
-        signer,
+        text,
+        signer: String::new(),
     };
     ctx.effects
         .app(INTERPRET, request)
@@ -202,21 +222,66 @@ fn prepare(state: &mut AppState, ctx: &mut ReducerContext<AppState>) {
         .on_err(InterpretFailed.into());
 }
 
+#[fission_reducer(ConnectForQuote)]
+fn connect_for_quote(state: &mut AppState, ctx: &mut ReducerContext<AppState>) {
+    state.quote_after_connect = true;
+    ctx.effects.navigate(tavern::Page::Cellar.path());
+}
+
 #[fission_reducer(Interpreted)]
 fn interpreted(state: &mut AppState, ctx: &mut ReducerContext<AppState>) {
-    if let (Stage::Interpreting, Some(input)) = (&state.stage, ctx.input.job_ok(INTERPRET)) {
-        state.stage = Stage::Quoting;
-        ctx.effects
-            .app(QUOTE, input)
-            .on_ok(Quoted.into())
-            .on_err(QuoteFailed.into());
+    let (Stage::Interpreting, Some(market), Some(input)) =
+        (&state.stage, &state.market, ctx.input.job_ok(INTERPRET))
+    else {
+        return;
+    };
+    state.stage = Stage::Draft;
+    if let Err(problem) = input.draft.check(&input.request.text, market) {
+        if let Some(turn) = state.conversation.last_mut() {
+            turn.response = Some(problem);
+        }
+        conversation::show_latest(ctx);
+        return;
     }
+    state.pending_quote = Some(input);
+    if tavern::signer(state).is_some() {
+        quote_order(state, ctx);
+    } else {
+        conversation::show_latest(ctx);
+    }
+}
+
+fn quote_order(state: &mut AppState, ctx: &mut ReducerContext<AppState>) {
+    let (Some(mut order), Some(signer)) = (state.pending_quote.clone(), tavern::signer(state))
+    else {
+        return;
+    };
+    if order.draft.recipient.as_deref() == Some(signer.as_str()) {
+        state.pending_quote = None;
+        if let Some(turn) = state.conversation.last_mut() {
+            turn.response = Some(crate::intent::OrderProblem {
+                field: Some(crate::intent::OrderField::Recipient),
+                message: "The recipient must be different from the signer.".into(),
+            });
+        }
+        return;
+    }
+    order.request.signer = signer;
+    state.stage = Stage::Quoting;
+    state.error = None;
+    ctx.effects
+        .app(QUOTE, order)
+        .on_ok(Quoted.into())
+        .on_err(QuoteFailed.into());
 }
 
 #[fission_reducer(InterpretFailed)]
 fn interpret_failed(state: &mut AppState, ctx: &mut ReducerContext<AppState>) {
     if matches!(state.stage, Stage::Interpreting) {
         state.stage = Stage::Draft;
+        if let Some(turn) = state.conversation.pop() {
+            state.text = turn.message;
+        }
         state.error = ctx.input.job_err(INTERPRET);
     }
 }
@@ -241,10 +306,26 @@ fn edit(state: &mut AppState) {
     if matches!(state.stage, Stage::Reviewing(_) | Stage::Confirmed { .. })
         || matches!(&state.stage, Stage::Confirming { review, .. } if now() >= review.terms.expires_at + 60)
     {
+        if !matches!(state.stage, Stage::Reviewing(_)) {
+            state.conversation.clear();
+            state.pending_quote = None;
+            state.text.clear();
+        }
         state.stage = Stage::Draft;
         state.error = None;
         state.checking = false;
         state.exported = false;
+    }
+}
+
+#[fission_reducer(NewConversation)]
+fn new_conversation(state: &mut AppState) {
+    if matches!(state.stage, Stage::Draft) {
+        state.conversation.clear();
+        state.pending_quote = None;
+        state.quote_after_connect = false;
+        state.text.clear();
+        state.error = None;
     }
 }
 
