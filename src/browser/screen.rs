@@ -143,7 +143,10 @@ impl From<OrderPanel> for Widget {
                 children: widgets![
                     Scroll {
                         id: Some(WidgetId::explicit(super::conversation::TRANSCRIPT)),
-                        height: Some(panel.conversation_height - 156.0),
+                        height: Some(
+                            panel.conversation_height
+                                - if panel.width < 380.0 { 198.0 } else { 156.0 }
+                        ),
                         child: Some(
                             Column {
                                 gap: Some(theme.spacing.m),
@@ -247,20 +250,30 @@ impl From<IntentForm> for Widget {
                 field,
                 Row {
                     gap: Some(theme.spacing.xs),
-                    justify_content: JustifyContent::End,
+                    justify_content: JustifyContent::SpaceBetween,
+                    align_items: AlignItems::Center,
+                    wrap: FlexWrap::Wrap,
                     children: widgets![
-                        if state.conversation.is_empty() {
-                            empty()
-                        } else {
-                            action(
-                                "new",
-                                "start-over",
-                                ctx.bind(NewConversation, reduce!(new_conversation)),
-                                busy,
-                                true,
-                            )
-                        },
-                        quote
+                        super::model_picker::ModelPicker,
+                        Row {
+                            gap: Some(theme.spacing.xs),
+                            align_items: AlignItems::Center,
+                            children: widgets![
+                                if state.conversation.is_empty() {
+                                    empty()
+                                } else {
+                                    action(
+                                        "new",
+                                        "start-over",
+                                        ctx.bind(NewConversation, reduce!(new_conversation)),
+                                        busy,
+                                        true,
+                                    )
+                                },
+                                quote
+                            ],
+                            ..Default::default()
+                        }
                     ],
                     ..Default::default()
                 },
@@ -271,24 +284,12 @@ impl From<IntentForm> for Widget {
         .bg(theme.colors.surface)
         .border(theme.colors.border, 1.0)
         .border_radius(theme.radii.large);
-        let examples = state.conversation.is_empty().then(|| Row {
-            gap: Some(theme.spacing.xs),
-            wrap: FlexWrap::Wrap,
-            justify_content: JustifyContent::Center,
-            children: widgets![
-                prompt_chip("prompt_split", "prompt-split", tavern::Prompt::Split),
-                prompt_chip("prompt_small", "prompt-small", tavern::Prompt::Small),
-                prompt_chip("prompt_half", "prompt-half", tavern::Prompt::Half),
-                super::cellar::Keg,
-            ],
-            ..Default::default()
-        });
         Column {
             gap: Some(theme.spacing.m),
             children: widgets![
                 composer,
-                if let Some(examples) = examples {
-                    examples.into()
+                if state.conversation.is_empty() {
+                    super::prompts::StarterPrompts.into()
                 } else {
                     empty()
                 },
@@ -297,20 +298,6 @@ impl From<IntentForm> for Widget {
         }
         .into()
     }
-}
-
-fn prompt_chip(label: &str, id: &str, prompt: tavern::Prompt) -> Widget {
-    let (ctx, view) = fission::build::current::<AppState>();
-    Button {
-        child: Some(Text::new(tr(label)).into()),
-        on_press: Some(ctx.bind(tavern::ChoosePrompt(prompt), reduce!(tavern::choose_prompt))),
-        disabled: view.state().market.is_none(),
-        variant: ButtonVariant::Outline,
-        size: ComponentSize::Sm,
-        ..Default::default()
-    }
-    .semantics_identifier(format!("bartender.{id}"))
-    .into()
 }
 
 pub(super) fn signer_field() -> Widget {

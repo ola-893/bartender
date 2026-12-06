@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 pub mod intent;
+pub mod models;
 pub mod workflow;
 
 #[cfg(target_arch = "wasm32")]

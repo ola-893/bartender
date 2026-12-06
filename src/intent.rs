@@ -331,6 +331,9 @@ fn explicit_minimum(text: &str, amount: u64, decimals: u32) -> bool {
         "minimum return",
         "minimum",
         "no less than",
+        "al menos",
+        "mínimo",
+        "no menos de",
         ">=",
         "≥",
     ]

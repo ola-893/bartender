@@ -11,8 +11,9 @@ mod server {
         Json, Router,
     };
     use bartender::{
-        intent::{ConfirmRequest, InterpretRequest, QuoteRequest},
-        local::{LocalModel, SwapPack},
+        intent::{ConfirmRequest, QuoteRequest},
+        local::{Inference, SwapPack},
+        models::InferenceRequest,
     };
     use serde_json::json;
     use tower_http::{
@@ -22,7 +23,7 @@ mod server {
 
     #[derive(Clone)]
     struct App {
-        model: LocalModel,
+        inference: Inference,
         pack: SwapPack,
         origin: String,
     }
@@ -33,7 +34,7 @@ mod server {
         let listener = tokio::net::TcpListener::bind(address).await?;
         let origin = format!("http://{}", listener.local_addr()?);
         let app = App {
-            model: LocalModel::new(
+            inference: Inference::from_env(
                 &read("BARTENDER_MODEL_URL", "http://127.0.0.1:11434/v1"),
                 read("BARTENDER_MODEL", "qwen2.5:1.5b"),
             )?,
@@ -43,6 +44,7 @@ mod server {
         let directory = PathBuf::from(read("BARTENDER_WEB_DIR", "platforms/web"));
         let router = Router::new()
             .route("/api/market", get(market))
+            .route("/api/models", get(models))
             .route("/api/keg", get(keg))
             .route("/api/cellar", get(cellar))
             .route_service("/chalkboard", ServeFile::new(directory.join("index.html")))
@@ -72,6 +74,13 @@ mod server {
             return error.into_response();
         }
         Json(app.pack.market().clone()).into_response()
+    }
+
+    async fn models(State(app): State<App>, headers: HeaderMap) -> impl IntoResponse {
+        if let Err(error) = same_host(&app, &headers, false) {
+            return error.into_response();
+        }
+        Json(app.inference.catalog().await).into_response()
     }
 
     #[derive(serde::Deserialize)]
@@ -106,15 +115,20 @@ mod server {
     async fn interpret(
         State(app): State<App>,
         headers: HeaderMap,
-        Json(request): Json<InterpretRequest>,
+        Json(input): Json<InferenceRequest>,
     ) -> impl IntoResponse {
         if let Err(error) = same_host(&app, &headers, true) {
             return error.into_response();
         }
+        let request = input.order;
         if !request.signer.is_empty() && !bartender::intent::valid_address(&request.signer) {
             return invalid("Connect a wallet with a valid Gno address.".into());
         }
-        match app.model.interpret(&request.text).await {
+        match app
+            .inference
+            .interpret(&request.text, input.model.as_ref())
+            .await
+        {
             Ok(draft) => Json(QuoteRequest { request, draft }).into_response(),
             Err(error) => invalid(error),
         }

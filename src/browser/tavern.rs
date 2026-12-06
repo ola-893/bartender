@@ -56,29 +56,6 @@ pub(super) fn go(state: &mut AppState, page: Page, ctx: &mut ReducerContext<AppS
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(super) enum Prompt {
-    Small,
-    Split,
-    Half,
-}
-
-#[fission_reducer(ChoosePrompt)]
-pub(super) fn choose_prompt(state: &mut AppState, prompt: Prompt) {
-    if !matches!(state.stage, Stage::Draft) {
-        return;
-    }
-    let Some(market) = &state.market else { return };
-    let (input, share, minimum) = match prompt {
-        Prompt::Small => (1, 10, 1),
-        Prompt::Split => (10, 20, 24),
-        Prompt::Half => (10, 50, 20),
-    };
-    let token = &market.symbol;
-    state.text = format!("Barter {input} testnet GNOT for {token}. Send {share}% of the output to [recipient g1 address] and keep the rest. Minimum output: {minimum} {token}.");
-    state.error = None;
-}
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(super) enum LedgerFilter {
     #[default]

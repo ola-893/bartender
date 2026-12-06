@@ -15,9 +15,19 @@ ollama pull qwen2.5:1.5b
 ollama serve
 ```
 
-If the Ollama app is already running, skip `ollama serve`. Bartender defaults to `http://127.0.0.1:11434/v1` and `qwen2.5:1.5b`. Set `BARTENDER_MODEL_URL` and `BARTENDER_MODEL` for a different loopback OpenAI-compatible endpoint and installed model. For example, use `http://127.0.0.1:1234/v1` for a configured LM Studio server. The endpoint must support schema-formatted chat responses. Bartender uses no API key.
+If the Ollama app is already running, skip `ollama serve`. Bartender defaults to `http://127.0.0.1:11434/v1` and `qwen2.5:1.5b`. The model picker lists installed models from Ollama or the configured runner. Install another model in your runner and reopen the picker to refresh the list. Set `BARTENDER_MODEL_URL` and `BARTENDER_MODEL` for a different loopback OpenAI-compatible endpoint and default model, such as an LM Studio server at `http://127.0.0.1:1234/v1`. Use models that support schema-formatted chat responses. Local inference needs no API key.
 
-Each **Send** passes the current order and its follow-ups to the local model for structured intent extraction. You can start before connecting a wallet. If a term is missing, Bartender asks for it in the same conversation. For example, when asked for the minimum output, reply with `0.4` to set a 0.4 GNS minimum on Onyx.
+For optional cloud inference, set the following environment variables on the Bartender server and restart it.
+
+| Variable | Value |
+| --- | --- |
+| `BARTENDER_CLOUD_MODEL_URL` | HTTPS base URL of an OpenAI-compatible provider, such as `https://api.openai.com/v1` |
+| `BARTENDER_CLOUD_API_KEY` | A server-side API key for that provider |
+| `BARTENDER_CLOUD_MODELS` | Optional comma-separated IDs to limit the list to models that support JSON-schema chat responses. Leave it unset to discover models from the provider’s `/models` endpoint. |
+
+The composer lists models by name. When the same model ID is available from both runners, the picker uses the local one. If you choose a model from the configured cloud provider, the server sends your order text, including follow-ups and any typed addresses, to that provider. The server keeps the key out of the browser and each browser session starts with the local default.
+
+Each **Send** passes the current order and its follow-ups to the selected model for structured intent extraction. You can start before connecting a wallet. If a term is missing, Bartender asks for it in the same conversation. For example, when asked for the minimum output, reply with `0.4` to set a 0.4 GNS minimum on Onyx.
 
 Create a **disposable local wallet** and use its public address in `-add-account`. This keeps it separate from your other wallet data.
 

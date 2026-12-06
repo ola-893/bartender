@@ -19,6 +19,8 @@ impl From<BartenderScreen> for Widget {
         ctx.register::<Started, _>(reduce!(started));
         ctx.register::<MarketLoaded, _>(reduce!(market_loaded));
         ctx.register::<MarketFailed, _>(reduce!(market_failed));
+        ctx.register::<model_picker::ModelsLoaded, _>(reduce!(model_picker::models_loaded));
+        ctx.register::<model_picker::ModelsFailed, _>(reduce!(model_picker::models_failed));
         ctx.register::<WalletConnected, _>(reduce!(wallet_connected));
         ctx.register::<WalletFailed, _>(reduce!(wallet_failed));
         ctx.register::<Interpreted, _>(reduce!(interpreted));

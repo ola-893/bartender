@@ -3,6 +3,8 @@ mod cellar;
 mod conversation;
 mod history;
 mod landing_art;
+mod model_picker;
+mod prompts;
 mod screen;
 mod shell;
 mod tavern;
@@ -19,6 +21,7 @@ use crate::intent::{
     ConfirmRequest, InterpretRequest, KegQuote, Market, QuoteRequest, Receipt, Review, Terms,
     WalletBalances,
 };
+use crate::models::{InferenceRequest, ModelCatalog, ModelSelection};
 use crate::workflow::Stage;
 use conversation::OrderTurn;
 use shell::BartenderScreen;
@@ -30,6 +33,11 @@ include!(concat!(env!("OUT_DIR"), "/design.rs"));
 #[derive(Debug, Default)]
 pub struct AppState {
     market: Option<Market>,
+    models: Option<ModelCatalog>,
+    model: Option<ModelSelection>,
+    model_menu_open: bool,
+    loading_models: bool,
+    model_list_error: bool,
     account: Option<Account>,
     cli_address: String,
     cli_mode: bool,
@@ -68,8 +76,9 @@ macro_rules! job {
 }
 
 job!(LoadMarket, MARKET, (), Market);
+job!(LoadModels, MODELS, (), ModelCatalog);
 job!(ConnectWallet, WALLET, (), Account);
-job!(InterpretDraft, INTERPRET, InterpretRequest, QuoteRequest);
+job!(InterpretDraft, INTERPRET, InferenceRequest, QuoteRequest);
 job!(QuoteSwap, QUOTE, QuoteRequest, Review);
 job!(RequestSignature, SIGN, Terms, Option<String>);
 job!(ReadConfirmation, CONFIRM, ConfirmRequest, Option<Receipt>);
@@ -85,11 +94,12 @@ job!(
 );
 
 #[fission_reducer(Started)]
-fn started(_: &mut AppState, ctx: &mut ReducerContext<AppState>) {
+fn started(state: &mut AppState, ctx: &mut ReducerContext<AppState>) {
     ctx.effects
         .app(MARKET, ())
         .on_ok(MarketLoaded.into())
         .on_err(MarketFailed.into());
+    model_picker::load_models(state, ctx);
     ctx.effects
         .app(LOAD_HISTORY, ())
         .on_ok(tavern::HistoryLoaded.into())
@@ -212,9 +222,13 @@ fn prepare(state: &mut AppState, ctx: &mut ReducerContext<AppState>) {
     state.stage = Stage::Interpreting;
     state.error = None;
     conversation::show_latest(ctx);
-    let request = InterpretRequest {
-        text,
-        signer: String::new(),
+    state.model_menu_open = false;
+    let request = InferenceRequest {
+        order: InterpretRequest {
+            text,
+            signer: String::new(),
+        },
+        model: state.model.clone(),
     };
     ctx.effects
         .app(INTERPRET, request)
@@ -532,6 +546,7 @@ pub fn run() -> Result<(), wasm_bindgen::JsValue> {
         .with_mount_selector("#fission-web-mount")
         .with_startup_action(Started)
         .with_async(|jobs| {
+            jobs.register_job(MODELS, |(), _| async { get("/api/models").await });
             jobs.register_job(MARKET, |(), _| async {
                 let response = Request::get("/api/market")
                     .send()

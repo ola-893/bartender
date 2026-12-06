@@ -162,7 +162,7 @@ impl From<Keg> for Widget {
                 child: Some(Text::new(tr("check_keg")).into()),
                 on_press: Some(ctx.bind(CheckKeg, reduce!(check_keg))),
                 disabled: state.market.is_none() || matches!(state.keg, Read::Loading),
-                variant: ButtonVariant::Ghost,
+                variant: ButtonVariant::Outline,
                 size: ComponentSize::Sm,
                 ..Default::default()
             }
