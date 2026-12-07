@@ -291,7 +291,7 @@ pub(super) fn prepare_order(state: &mut AppState, ctx: &mut ReducerContext<AppSt
     }
     if !state.solana.in_conversation {
         state.solana.in_conversation = true;
-        state.conversation.clear();
+        state.conversation.retain(|turn| turn.evidence.is_none());
         state.pending_quote = None;
         state.quote_after_connect = false;
         state.remainder_requested = false;
@@ -299,7 +299,7 @@ pub(super) fn prepare_order(state: &mut AppState, ctx: &mut ReducerContext<AppSt
     let mut turns: Vec<String> = state
         .conversation
         .iter()
-        .map(|turn| turn.message.clone())
+        .filter_map(|turn| turn.evidence.clone())
         .collect();
     let message = state.text.trim().to_owned();
     turns.push(message.clone());
@@ -308,10 +308,11 @@ pub(super) fn prepare_order(state: &mut AppState, ctx: &mut ReducerContext<AppSt
         return;
     }
     state.conversation.push(OrderTurn {
-        evidence: message.clone(),
+        evidence: Some(message.clone()),
         message,
         response: None,
         solana_question: None,
+        explanation: None,
     });
     state.solana.draft = None;
     state.text.clear();

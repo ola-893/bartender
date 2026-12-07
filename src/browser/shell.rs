@@ -42,6 +42,10 @@ impl From<BartenderScreen> for Widget {
         ctx.register::<HistorySaveFailed, _>(reduce!(history_save_failed));
         ctx.register::<KegLoaded, _>(reduce!(keg_loaded));
         ctx.register::<KegFailed, _>(reduce!(keg_failed));
+        ctx.register::<conversation::PoolAnswered, _>(reduce!(conversation::pool_answered));
+        ctx.register::<conversation::PoolAnswerFailed, _>(reduce!(
+            conversation::pool_answer_failed
+        ));
         ctx.register::<BalancesLoaded, _>(reduce!(balances_loaded));
         super::solana::register(&ctx);
         super::ibc::register_reducers(&ctx);

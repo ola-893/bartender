@@ -213,6 +213,15 @@ fn prepare(state: &mut AppState, ctx: &mut ReducerContext<AppState>) {
     if !matches!(state.stage, Stage::Draft) || state.connecting || state.solana.connecting {
         return;
     }
+    let is_remainder = state.market.as_ref().is_some_and(|market| {
+        market.chain == crate::intent::ONYX && asks_about_remainder(&state.text)
+    });
+    if !is_remainder {
+        if let Some(question) = crate::questions::question(&state.text) {
+            conversation::ask(state, question, ctx);
+            return;
+        }
+    }
     if crate::ibc::is_transfer_order(&state.text) {
         ibc::open_from_order(state);
         return;
@@ -228,7 +237,7 @@ fn prepare(state: &mut AppState, ctx: &mut ReducerContext<AppState>) {
         }
         return;
     }
-    if market.chain == crate::intent::ONYX && asks_about_remainder(&state.text) {
+    if is_remainder {
         state.remainder_requested = true;
         let question = state.text.trim().to_ascii_lowercase();
         if question.starts_with("what ") || question == "remainder options" {
@@ -244,14 +253,17 @@ fn prepare(state: &mut AppState, ctx: &mut ReducerContext<AppState>) {
     }
     let turn = OrderTurn::new(
         state.text.trim().to_owned(),
-        state.conversation.last(),
+        state
+            .conversation
+            .iter()
+            .rfind(|turn| turn.evidence.is_some()),
         market,
     );
     let text = state
         .conversation
         .iter()
-        .map(|entry| entry.evidence.as_str())
-        .chain(std::iter::once(turn.evidence.as_str()))
+        .chain(std::iter::once(&turn))
+        .filter_map(|entry| entry.evidence.as_deref())
         .collect::<Vec<_>>()
         .join("\n");
     if text.len() > 4096 {

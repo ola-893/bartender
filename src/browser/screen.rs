@@ -155,7 +155,7 @@ impl From<OrderPanel> for Widget {
         };
         let mut children = Vec::new();
         if !state.conversation.is_empty() {
-            children.push(super::conversation::Conversation.into());
+            children.push(super::conversation::Conversation { width: panel.width }.into());
         }
         if let Some(error) = &state.error {
             children.push(

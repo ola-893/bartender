@@ -1,5 +1,6 @@
 use super::*;
-use crate::intent::{OrderField, OrderProblem};
+use crate::intent::{human_units, OrderField, OrderProblem, INPUT_DECIMALS};
+use crate::questions::Question;
 use fission::op::{AlignItems, JustifyContent};
 
 pub(super) const TRANSCRIPT: &str = "bartender.conversation";
@@ -20,9 +21,16 @@ pub(super) fn show_latest(ctx: &mut ReducerContext<AppState>) {
 #[derive(Debug)]
 pub(super) struct OrderTurn {
     pub message: String,
-    pub evidence: String,
+    pub evidence: Option<String>,
     pub response: Option<OrderProblem>,
     pub solana_question: Option<crate::solana::Clarify>,
+    pub explanation: Option<Explanation>,
+}
+
+#[derive(Debug)]
+pub(super) enum Explanation {
+    Guide(Question),
+    Pool(Read<KegQuote>),
 }
 
 impl OrderTurn {
@@ -36,17 +44,124 @@ impl OrderTurn {
             );
         Self {
             message,
-            evidence,
+            evidence: Some(evidence),
             response: None,
             solana_question: None,
+            explanation: None,
         }
     }
 }
 
-pub(super) struct Conversation;
+pub(super) fn ask(state: &mut AppState, question: Question, ctx: &mut ReducerContext<AppState>) {
+    let explanation = match question {
+        Question::PoolQuote => {
+            state.stage = Stage::Quoting;
+            ctx.effects
+                .app(KEG, ())
+                .on_ok(PoolAnswered.into())
+                .on_err(PoolAnswerFailed.into());
+            Explanation::Pool(Read::Loading)
+        }
+        _ => Explanation::Guide(question),
+    };
+    state.conversation.push(OrderTurn {
+        message: std::mem::take(&mut state.text),
+        evidence: None,
+        response: None,
+        solana_question: None,
+        explanation: Some(explanation),
+    });
+    state.error = None;
+    state.model_menu_open = false;
+    show_latest(ctx);
+}
+
+#[fission_reducer(PoolAnswered)]
+pub(super) fn pool_answered(state: &mut AppState, ctx: &mut ReducerContext<AppState>) {
+    let quote = ctx
+        .input
+        .job_ok(KEG)
+        .ok_or("The pool quote was missing.".into());
+    finish_pool(state, ctx, quote);
+}
+
+#[fission_reducer(PoolAnswerFailed)]
+pub(super) fn pool_answer_failed(state: &mut AppState, ctx: &mut ReducerContext<AppState>) {
+    let error = ctx
+        .input
+        .job_err(KEG)
+        .unwrap_or_else(|| "Could not read the pool quote.".into());
+    finish_pool(state, ctx, Err(error));
+}
+
+fn finish_pool(
+    state: &mut AppState,
+    ctx: &mut ReducerContext<AppState>,
+    quote: Result<KegQuote, String>,
+) {
+    if let Some(OrderTurn {
+        explanation: Some(Explanation::Pool(result @ Read::Loading)),
+        ..
+    }) = state.conversation.last_mut()
+    {
+        *result = match quote {
+            Ok(quote)
+                if state
+                    .market
+                    .as_ref()
+                    .is_some_and(|market| market.chain == quote.chain) =>
+            {
+                Read::Ready(quote)
+            }
+            Ok(_) => Read::Failed("The pool quote belongs to a different network.".into()),
+            Err(error) => Read::Failed(error),
+        };
+        state.stage = Stage::Draft;
+        show_latest(ctx);
+    }
+}
+
+impl Explanation {
+    fn reply(&self, env: &Env, market: Option<&Market>) -> Option<String> {
+        use super::screen::translated;
+        let key = match self {
+            Self::Guide(Question::Bitcoin) => "answer_bitcoin",
+            Self::Guide(Question::Profit) => "answer_profit",
+            Self::Guide(Question::Slippage) => "answer_slippage",
+            Self::Guide(Question::Fees) => "answer_fees",
+            Self::Guide(Question::Staking) => "answer_staking",
+            Self::Guide(_) => "answer_help",
+            Self::Pool(Read::Ready(quote)) => {
+                let market = market?;
+                let network = translated(
+                    env,
+                    if market.chain == crate::intent::ONYX {
+                        "gno_onyx_title"
+                    } else {
+                        "gno_local_title"
+                    },
+                );
+                return Some(
+                    translated(env, "answer_pool")
+                        .replace("{input}", &human_units(quote.input, INPUT_DECIMALS))
+                        .replace("{output}", &human_units(quote.output, market.decimals))
+                        .replace("{token}", &market.symbol)
+                        .replace("{network}", &network),
+                );
+            }
+            Self::Pool(Read::Failed(_)) => "answer_pool_unavailable",
+            Self::Pool(_) => return None,
+        };
+        Some(translated(env, key))
+    }
+}
+
+pub(super) struct Conversation {
+    pub width: f32,
+}
 
 impl From<Conversation> for Widget {
-    fn from(_: Conversation) -> Self {
+    fn from(conversation: Conversation) -> Self {
         let (_, view) = fission::build::current::<AppState>();
         let theme = &view.env().theme.tokens;
         let state = view.state();
@@ -56,6 +171,7 @@ impl From<Conversation> for Widget {
                 Message {
                     text: turn.message.clone(),
                     user: true,
+                    width: conversation.width,
                 }
                 .into(),
             );
@@ -71,6 +187,7 @@ impl From<Conversation> for Widget {
                     Message {
                         text: super::screen::translated(view.env(), key),
                         user: false,
+                        width: conversation.width,
                     }
                     .into(),
                 );
@@ -87,7 +204,28 @@ impl From<Conversation> for Widget {
                             .replace("{token}", symbol)
                     },
                 );
-                children.push(Message { text, user: false }.into());
+                children.push(
+                    Message {
+                        text,
+                        user: false,
+                        width: conversation.width,
+                    }
+                    .into(),
+                );
+            }
+            if let Some(text) = turn
+                .explanation
+                .as_ref()
+                .and_then(|answer| answer.reply(view.env(), state.market.as_ref()))
+            {
+                children.push(
+                    Message {
+                        text,
+                        user: false,
+                        width: conversation.width,
+                    }
+                    .into(),
+                );
             }
         }
         if state.pending_quote.is_some() && tavern::signer(state).is_none() {
@@ -95,6 +233,7 @@ impl From<Conversation> for Widget {
                 Message {
                     text: super::screen::translated(view.env(), "order_ready"),
                     user: false,
+                    width: conversation.width,
                 }
                 .into(),
             );
@@ -104,6 +243,7 @@ impl From<Conversation> for Widget {
                 Message {
                     text: super::screen::translated(view.env(), "sol_connect_to_review"),
                     user: false,
+                    width: conversation.width,
                 }
                 .into(),
             );
@@ -123,6 +263,7 @@ impl From<Conversation> for Widget {
 struct Message {
     text: String,
     user: bool,
+    width: f32,
 }
 
 impl From<Message> for Widget {
@@ -141,7 +282,9 @@ impl From<Message> for Widget {
                 .color(theme.colors.heading)
                 .weight(700)
                 .size(theme.typography.font_size_xs),
-                Text::new(super::screen::wrappable(&message.text)).wrap(true),
+                Text::new(super::screen::wrappable(&message.text))
+                    .max_width((message.width - 2.0 * theme.spacing.m).max(1.0))
+                    .wrap(true),
             ],
             ..Default::default()
         };

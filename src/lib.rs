@@ -5,6 +5,7 @@ pub mod intent;
 pub mod models;
 pub mod networks;
 pub mod plan;
+pub mod questions;
 pub mod remainder;
 pub mod solana;
 pub mod workflow;
