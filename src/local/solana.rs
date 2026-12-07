@@ -10,6 +10,9 @@ use crate::solana::{
     SubmitRequest,
 };
 
+const COMPUTE_BUDGET: &str = "ComputeBudget111111111111111111111111111111";
+const TRANSFER_COMPUTE_LIMIT: u32 = 20_000;
+
 #[derive(Clone)]
 pub struct SolanaPack {
     rpc: Client,
@@ -110,7 +113,7 @@ impl SolanaPack {
             last_valid_block_height: height,
             transaction: Vec::new(),
         };
-        let message = message(&review)?;
+        let message = message(&review, true)?;
         review.transaction = unsigned(&message);
         let (fee, balance) = tokio::try_join!(self.fee(&message), self.lamports(&review.signer))?;
         ensure_balance(&review, balance, fee)?;
@@ -270,18 +273,35 @@ fn confirm_receipt(pending: &Pending, tx: &Value, expected: &[u8]) -> Result<Rec
     })
 }
 
-// Legacy Solana message for precisely one System Program transfer. Its three
-// static account keys are the writable fee payer, writable recipient, and
-// readonly System Program. All short-vector lengths here fit in one byte.
-fn message(review: &Review) -> Result<Vec<u8>, String> {
+// Set an explicit zero compute-unit price so Phantom preserves the reviewed
+// fee. The compute limit is sufficient for a native transfer.
+// All short-vector lengths in these legacy messages fit in one byte.
+fn message(review: &Review, with_compute_budget: bool) -> Result<Vec<u8>, String> {
     review.intent.validate(&review.signer)?;
-    let mut bytes = vec![1, 0, 1, 3];
+    let (readonly_accounts, accounts, instructions) = if with_compute_budget {
+        (2, 4, 3)
+    } else {
+        (1, 3, 1)
+    };
+    let mut bytes = vec![1, 0, readonly_accounts, accounts];
     bytes.extend_from_slice(&address(&review.signer)?);
     bytes.extend_from_slice(&address(&review.intent.recipient)?);
     bytes.extend_from_slice(&[0; 32]);
+    if with_compute_budget {
+        bytes.extend_from_slice(&address(COMPUTE_BUDGET)?);
+    }
     bytes.extend_from_slice(&address(&review.blockhash)?);
-    // One instruction, program slot 2, account slots 0/1, twelve data bytes.
-    bytes.extend_from_slice(&[1, 2, 2, 0, 1, 12]);
+    bytes.push(instructions);
+    if with_compute_budget {
+        // Discriminator 3 is SetComputeUnitPrice, followed by u64 micro-lamports.
+        bytes.extend_from_slice(&[3, 0, 9, 3]);
+        bytes.extend_from_slice(&0u64.to_le_bytes());
+        // Program slot 3, no accounts, five data bytes. Discriminator 2 is SetComputeUnitLimit.
+        bytes.extend_from_slice(&[3, 0, 5, 2]);
+        bytes.extend_from_slice(&TRANSFER_COMPUTE_LIMIT.to_le_bytes());
+    }
+    // System Program slot 2, account slots 0/1, twelve data bytes.
+    bytes.extend_from_slice(&[2, 2, 0, 1, 12]);
     bytes.extend_from_slice(&2u32.to_le_bytes()); // SystemInstruction::Transfer
     bytes.extend_from_slice(&review.intent.lamports.to_le_bytes());
     Ok(bytes)
@@ -295,11 +315,14 @@ fn unsigned(message: &[u8]) -> Vec<u8> {
 }
 
 fn reviewed_message(review: &Review) -> Result<Vec<u8>, String> {
-    let message = message(review)?;
-    if review.transaction != unsigned(&message) {
-        return Err("The transaction bytes no longer match the review.".into());
+    // Existing Chalkboard entries can still reference pre-budget messages.
+    for with_compute_budget in [true, false] {
+        let message = message(review, with_compute_budget)?;
+        if review.transaction == unsigned(&message) {
+            return Ok(message);
+        }
     }
-    Ok(message)
+    Err("The transaction bytes no longer match the review.".into())
 }
 
 fn verify_signed<'a>(pending: &Pending, signed: &'a [u8]) -> Result<&'a [u8], String> {
@@ -346,7 +369,7 @@ mod tests {
             last_valid_block_height: 12345,
             transaction: Vec::new(),
         };
-        let message = message(&review).unwrap();
+        let message = message(&review, true).unwrap();
         review.transaction = unsigned(&message);
         let signature = key.sign(&message).to_bytes();
         let mut signed = review.transaction.clone();
@@ -421,6 +444,23 @@ mod tests {
             .unwrap_err()
             .contains("Wrong Solana network"));
         server.abort();
+    }
+
+    #[test]
+    fn reviewed_transfer_sets_zero_priority_price_and_rejects_a_wallet_fee_change() {
+        let (pending, signed) = signed_transfer();
+        let header_len = 4;
+        let accounts_and_blockhash_len = 5 * 32;
+        let instructions = 65 + header_len + accounts_and_blockhash_len;
+        // Three instructions. The first sets a zero price on the Compute Budget program.
+        assert_eq!(
+            &signed[instructions..instructions + 13],
+            &[3, 3, 0, 9, 3, 0, 0, 0, 0, 0, 0, 0, 0]
+        );
+
+        let mut changed = signed;
+        changed[instructions + 5] = 1;
+        assert!(verify_signed(&pending, &changed).is_err());
     }
 
     #[tokio::test]

@@ -30,7 +30,7 @@ impl From<SolReview> for Widget {
                     .color(theme.colors.primary)
                     .weight(600),
                 TermLine("signer", review.signer),
-                TermLine("recipient", review.intent.recipient),
+                TermLine("sol_recipient", review.intent.recipient),
                 TermLine("sol_amount", amount(review.intent.lamports)),
                 TermLine("sol_estimated_fee", amount(review.fee_lamports)),
                 Row {
@@ -215,7 +215,7 @@ impl SolLedgerRow {
                 .size(theme.typography.font_size_xs),
             Text::new(tr(label)).weight(700).color(theme.colors.heading),
             TermLine("sol_amount", amount(review.intent.lamports)),
-            TermLine("recipient", review.intent.recipient.clone()),
+            TermLine("sol_recipient", review.intent.recipient.clone()),
             TermLine("sol_signature", entry.pending.signature.clone()),
         ];
         if let Some(error) = &entry.submit_error {

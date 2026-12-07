@@ -142,6 +142,7 @@
   "sol_balance": "Native SOL balance",
   "sol_ask_amount": "How much Devnet SOL should I send?",
   "sol_ask_recipient": "Paste the full Solana destination address.",
+  "sol_recipient": "Recipient",
   "sol_ask_supported": "I can send native SOL on Devnet. Describe a single transfer.",
   "sol_ask_network": "This order needs Solana Devnet. Start a new order for Devnet.",
   "sol_pending": "Waiting for Devnet confirmation",

@@ -13,7 +13,18 @@ The pack supports native test GNOT into GNS on Onyx. The local simulation calls 
 5. Review **Solana Devnet**, the signer and recipient, the amount, and the estimated fee. Choose **Sign in Phantom** and approve the exact transaction in the extension. If the blockhash expires, use **Get fresh review** before opening Phantom again.
 6. On the **Chalkboard**, wait for **Transfer confirmed** and open **View on Solana Explorer**. Reloading while the order is pending resumes tracking its saved signature. To verify the destination independently, compare `solana --url devnet balance RECIPIENT` before and after, or inspect the transaction's recipient pre- and post-balances.
 
-The local Qwen conversation and an unsigned Devnet simulation of **0.01 SOL** with a **0.000005 SOL** fee have been verified. The live Chrome wallet approval and resulting transaction link are pending a funded Phantom Devnet account and approval.
+### Confirmed Phantom transfer
+
+Local Ollama (`qwen2.5:1.5b`) interpreted “Send 0.01 devnet SOL to DV5Xn6zvenuLamwQRL2dizyVh6C8RzkQVE3e1N7K1kpH.” Bartender simulated the transfer and presented the review in Chrome. Phantom signed after approval, and the Chalkboard showed **Transfer confirmed** with the same signature after a page reload.
+
+| Devnet result | Value |
+| --- | --- |
+| Finalized transaction | [Solana Explorer](https://explorer.solana.com/tx/5a9qXURxwsfcFcD2Rfe3ZHNWy4t2DFKidoVELFabrqao9Shgy68qhtXuPieE7b6uxEqQTeiavAmP3VG2WUsqTKq9?cluster=devnet) · slot `530437692` |
+| Sender `HEUCYR4t5hd963wLsmzhSCK6mR1vSHDrvM9DZHmp2sBK` | 10 SOL → 9.989995 SOL |
+| Recipient `DV5Xn6zvenuLamwQRL2dizyVh6C8RzkQVE3e1N7K1kpH` | 0 SOL → 0.01 SOL |
+| Actual network fee | 0.000005 SOL (5,000 lamports) |
+
+Bartender sets a zero compute-unit price for this Devnet order so Phantom preserves the reviewed fee. The signer, recipient, amount, and fee in the finalized transaction matched the review.
 
 Native network configuration lives in [src/networks.rs](src/networks.rs). This release enables native orders on Onyx and Devnet. Bridge routes have their own configuration and are outside this release.
 

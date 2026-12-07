@@ -142,6 +142,7 @@
   "sol_balance": "Saldo de SOL nativo",
   "sol_ask_amount": "¿Cuánto SOL de Devnet quieres enviar?",
   "sol_ask_recipient": "Pega la dirección de destino de Solana completa.",
+  "sol_recipient": "Destinatario",
   "sol_ask_supported": "Puedo enviar SOL nativo en Devnet. Describe una sola transferencia.",
   "sol_ask_network": "Este pedido necesita Solana Devnet. Comienza un pedido para Devnet.",
   "sol_pending": "Esperando confirmación de Devnet",
