@@ -27,6 +27,8 @@ pub struct MarketReference {
     pub asset: MarketAsset,
     pub source: String,
     pub window_minutes: Option<u32>,
+    #[serde(default)]
+    pub today_utc: bool,
     pub data: MarketData,
 }
 
@@ -53,6 +55,26 @@ pub enum MarketGoal {
     ReduceExposure,
     Compare,
     Unclear,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub enum MarketWindow {
+    TodayUtc,
+    Rolling(u32),
+}
+
+pub fn window(text: &str) -> Option<MarketWindow> {
+    if is_today(text) {
+        Some(MarketWindow::TodayUtc)
+    } else {
+        window_minutes(text).map(MarketWindow::Rolling)
+    }
+}
+
+fn is_today(text: &str) -> bool {
+    let text = text.to_lowercase();
+    text.split(|ch: char| !ch.is_alphabetic())
+        .any(|word| matches!(word, "today" | "hoy"))
 }
 
 pub fn assets(text: &str) -> Vec<MarketAsset> {
@@ -224,5 +246,6 @@ mod tests {
         assert_eq!(window_minutes("BTC in the past 0 minutes"), None);
         assert_eq!(window_minutes("BTC since Monday"), None);
         assert_eq!(window_minutes("BTC today"), None);
+        assert_eq!(window("Is BTC down today?"), Some(MarketWindow::TodayUtc));
     }
 }

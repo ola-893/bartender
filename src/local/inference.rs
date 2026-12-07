@@ -1,6 +1,6 @@
-use crate::exploration::{Capabilities, Topic};
+use crate::exploration::Topic;
 use crate::intent::Draft;
-use crate::market_data::{MarketGoal, MarketReference};
+use crate::market_data::MarketGoal;
 use crate::models::{ModelCatalog, ModelSelection, ModelSource};
 use crate::solana::{self, InterpretSol, InterpretedSol, ModelDraft};
 use reqwest::{Client, StatusCode, Url};
@@ -166,7 +166,7 @@ impl Inference {
             "name": "choose_exploration_topic", "strict": true,
             "schema": {"type":"object","properties":{"topic":{"enum":[
                 "bitcoin","market_reference","short_bitcoin","buy_bitcoin","reduce_exposure","profit",
-                "pool_quote","slippage","fees","staking","capabilities","help"
+                "pool_quote","compare","slippage","fees","staking","token","capabilities","help"
             ]}},"required":["topic"],"additionalProperties":false}
         });
         let selection: Selection = endpoint.structured_draft(
@@ -176,36 +176,35 @@ impl Inference {
         Ok(selection.topic)
     }
 
-    pub async fn market_goal(
+    pub async fn exploration_wording(
         &self,
         question: &str,
-        references: &[MarketReference],
-        capabilities: &Capabilities,
+        answer: &crate::exploration::ExploreAnswer,
         model: Option<&ModelSelection>,
-    ) -> Result<MarketGoal, String> {
+    ) -> Result<(MarketGoal, bool), String> {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
         struct Selection {
             goal: MarketGoal,
+            concise: bool,
         }
         let (endpoint, model) = self.select_model(model).await?;
         let prompt = json!({
             "question": question,
-            "market_references": references,
-            "testnet_capabilities": capabilities,
+            "verified_results": answer,
         })
         .to_string();
         let schema = json!({
-            "name": "interpret_market_goal", "strict": true,
+            "name": "choose_reply_wording", "strict": true,
             "schema": {"type":"object","properties":{"goal":{"enum":[
                 "further_drop","buy_dip","reduce_exposure","compare","unclear"
-            ]}},"required":["goal"],"additionalProperties":false}
+            ]},"concise":{"type":"boolean"}},"required":["goal","concise"],"additionalProperties":false}
         });
         let selection: Selection = endpoint.structured_draft(
             &prompt, model, schema,
-            "Identify the user's goal from their question and the structured market context. A general request to capitalize is unclear unless the user picks a direction. Choose compare for a request for a price or comparison. The market references are read-only and USD; the capabilities are testnet actions. A price change never implies an executable action, future prices, or how another token will move. Return only the requested goal enum."
+            "Choose how Bartender should phrase the answer using the provided, verified facts. Use concise for a direct question about price, direction, quotes, or fees. Use explanatory wording when asked how or why. A general request to capitalize is unclear unless the user picks a direction. Choose compare for a price question or a comparison. Market references are read-only USD prices; GnoSwap quotes and fee estimates are testnet data. Return only the requested goal and wording choice."
         ).await?;
-        Ok(selection.goal)
+        Ok((selection.goal, selection.concise))
     }
 
     pub async fn interpret_sol(&self, request: InterpretSol) -> Result<InterpretedSol, String> {

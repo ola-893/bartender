@@ -126,6 +126,7 @@ pub(super) fn prepare_stake(
 pub(super) fn stake_quoted(state: &mut AppState, ctx: &mut ReducerContext<AppState>) {
     if let (Stage::Quoting, Some(review)) = (&state.stage, ctx.input.job_ok(STAKE_ONLY)) {
         state.stage = Stage::Reviewing(review);
+        conversation::show_review(ctx);
     }
 }
 

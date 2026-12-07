@@ -52,6 +52,8 @@ pub struct AppState {
     text: String,
     conversation: Vec<OrderTurn>,
     pending_quote: Option<QuoteRequest>,
+    selected_input: Option<u64>,
+    paused_review: Option<Stage>,
     quote_after_connect: bool,
     remainder_requested: bool,
     stake_after_connect: Option<StakeOnlyRequest>,
@@ -202,7 +204,7 @@ fn wallet_failed(state: &mut AppState, ctx: &mut ReducerContext<AppState>) {
 // Adapted from Worka's UpdateHomePrompt reducer (see NOTICE).
 #[fission_reducer(EditIntent)]
 fn edit_intent(state: &mut AppState, ctx: &mut ReducerContext<AppState>) {
-    if matches!(state.stage, Stage::Draft) {
+    if state.stage.accepts_message() {
         if let Some(change) = ctx.input.text_change() {
             state.text = change.new_text.clone();
         }
@@ -211,17 +213,31 @@ fn edit_intent(state: &mut AppState, ctx: &mut ReducerContext<AppState>) {
 
 #[fission_reducer(Prepare)]
 fn prepare(state: &mut AppState, ctx: &mut ReducerContext<AppState>) {
-    if !matches!(state.stage, Stage::Draft) || state.connecting || state.solana.connecting {
+    if !state.stage.accepts_message() || state.connecting || state.solana.connecting {
         return;
     }
     use crate::questions::{route, MessageRoute, OrderLane};
 
     if state.text.trim().is_empty() {
+        if !matches!(state.stage, Stage::Draft) {
+            return;
+        }
         if state.solana.in_conversation {
             solana::prepare_order(state, ctx);
         } else if state.pending_quote.is_some() {
             quote_order(state, ctx);
         }
+        return;
+    }
+    if state.stage.is_review() {
+        state.paused_review = Some(std::mem::take(&mut state.stage));
+    }
+
+    if let Some(movement) = crate::dialogue::conversational_move(&state.text) {
+        handle_conversation_move(state, ctx, movement);
+        return;
+    }
+    if correct_gno_terms(state, ctx) {
         return;
     }
 
@@ -266,7 +282,7 @@ fn prepare(state: &mut AppState, ctx: &mut ReducerContext<AppState>) {
     match route(&state.text, lane, pending) {
         MessageRoute::Explore(topic) => exploration::ask(state, topic, ctx),
         MessageRoute::ChooseQuote => {
-            exploration::choose_swap(state, exploration::ChooseExploredSwap, ctx)
+            exploration::use_quote(state, crate::dialogue::Adjustment::Keep, ctx)
         }
         MessageRoute::Draft(OrderLane::Ibc) | MessageRoute::Clarify(OrderLane::Ibc) => {
             ibc::open_from_order(state)
@@ -296,12 +312,192 @@ fn retire_order(state: &mut AppState) {
     }
     state.solana.reset_order();
     state.pending_quote = None;
+    state.paused_review = None;
+    state.selected_input = None;
     state.quote_after_connect = false;
     state.remainder_requested = false;
     state.stake_after_connect = None;
 }
 
+fn correct_gno_terms(state: &mut AppState, ctx: &mut ReducerContext<AppState>) -> bool {
+    let Some(market) = &state.market else {
+        return false;
+    };
+    let Some(correction) =
+        crate::dialogue::correction(&state.text, &market.symbol, market.decimals)
+    else {
+        return false;
+    };
+    apply_gno_correction(state, ctx, correction)
+}
+
+fn apply_gno_correction(
+    state: &mut AppState,
+    ctx: &mut ReducerContext<AppState>,
+    correction: crate::dialogue::Correction,
+) -> bool {
+    use crate::dialogue::Correction;
+    use crate::intent::human_units;
+    let (Some(market), Some(mut order)) = (&state.market, state.pending_quote.clone()) else {
+        return false;
+    };
+    let evidence = match correction {
+        Correction::Minimum(amount) => {
+            let amount = human_units(amount, market.decimals);
+            order.draft.minimum_output = Some(amount.clone());
+            format!("Minimum output: {amount} {}.", market.symbol)
+        }
+        Correction::Split(bps) => {
+            let split = human_units(bps, 2);
+            order.draft.split_percent = Some(split.clone());
+            format!("Send {split}% of the actual output to the recipient.")
+        }
+        Correction::Recipient(address) => {
+            order.draft.recipient = Some(address.clone());
+            format!("Recipient: {address}")
+        }
+    };
+    let text = format!("{}\n{evidence}", order.request.text);
+    if text.len() > 4096 || order.draft.check(&text, market).is_err() {
+        return false;
+    }
+    order.request.text = text;
+    state.pending_quote = Some(order);
+    state.paused_review = None;
+    conversation::note_with_evidence(state, ctx, "chat_terms_updated", Some(evidence));
+    true
+}
+
+fn handle_conversation_move(
+    state: &mut AppState,
+    ctx: &mut ReducerContext<AppState>,
+    movement: crate::dialogue::Move,
+) {
+    use crate::dialogue::{Adjustment, Move};
+    match movement {
+        Move::UseQuote(adjustment) => exploration::use_quote(state, adjustment, ctx),
+        Move::ComparedAmount(larger) => exploration::use_comparison(state, larger, ctx),
+        Move::AdjustAmount(_) | Move::HalveInput => {
+            let adjustment = match movement {
+                Move::AdjustAmount(adjustment) => adjustment,
+                _ => Adjustment::Half,
+            };
+            let pending_amount = state
+                .pending_quote
+                .as_ref()
+                .and_then(|order| order.draft.input_amount.as_deref())
+                .and_then(|amount| {
+                    crate::intent::units(amount, crate::intent::INPUT_DECIMALS).ok()
+                });
+            if state.solana.in_conversation {
+                conversation::note(state, ctx, "chat_sol_amount");
+            } else if movement == Move::AdjustAmount(Adjustment::Half)
+                && state.pending_quote.is_some()
+            {
+                conversation::note(state, ctx, "chat_half_which");
+            } else if let Some(input) = state
+                .selected_input
+                .or(pending_amount)
+                .or_else(|| exploration::latest_swap(state))
+                .and_then(|amount| adjustment.resolve(amount))
+            {
+                exploration::refresh_selected_swap(state, input, ctx);
+            } else {
+                conversation::note(state, ctx, "chat_input_amount");
+            }
+        }
+        Move::SameRecipient => {
+            let signer = if state.solana.in_conversation {
+                state.solana.account.clone()
+            } else {
+                tavern::signer(state)
+            };
+            let mut addresses: Vec<_> = state
+                .conversation
+                .iter()
+                .filter(|turn| turn.order_turn)
+                .flat_map(|turn| turn.message.split(|ch: char| !ch.is_ascii_alphanumeric()))
+                .filter(|address| signer.as_deref() != Some(*address))
+                .filter(|address| {
+                    if state.solana.in_conversation {
+                        crate::solana::address(address).is_ok()
+                    } else {
+                        crate::intent::valid_address(address)
+                    }
+                })
+                .map(str::to_owned)
+                .collect();
+            addresses.sort();
+            addresses.dedup();
+            match addresses.as_slice() {
+                [address] if state.solana.in_conversation => {
+                    state.paused_review = None;
+                    solana::prepare_with_evidence(state, ctx, Some(address.clone()));
+                }
+                [address] => {
+                    if !apply_gno_correction(
+                        state,
+                        ctx,
+                        crate::dialogue::Correction::Recipient(address.clone()),
+                    ) {
+                        draft_gno_with_evidence(
+                            state,
+                            ctx,
+                            false,
+                            Some(format!("Recipient: {address}")),
+                        );
+                    }
+                }
+                [] => conversation::note(state, ctx, "chat_recipient_needed"),
+                _ => conversation::note(state, ctx, "chat_recipient_ambiguous"),
+            }
+        }
+        Move::Review => {
+            if let Some(review) = state.paused_review.take() {
+                let message = std::mem::take(&mut state.text);
+                state.conversation.push(OrderTurn::resolved(message, None));
+                state.stage = review;
+                conversation::show_review(ctx);
+            } else if state.solana.in_conversation && state.solana.draft.is_some() {
+                let message = std::mem::take(&mut state.text);
+                state.conversation.push(OrderTurn::resolved(message, None));
+                if state.solana.account.is_some() {
+                    solana::prepare_order(state, ctx);
+                } else {
+                    conversation::show_latest(ctx);
+                }
+            } else if state.pending_quote.is_some() {
+                let message = std::mem::take(&mut state.text);
+                state.conversation.push(OrderTurn::resolved(message, None));
+                if tavern::signer(state).is_some() {
+                    quote_order(state, ctx);
+                } else {
+                    conversation::show_latest(ctx);
+                }
+            } else if !state.solana.in_conversation
+                && state
+                    .conversation
+                    .iter()
+                    .any(|turn| turn.evidence.is_some())
+            {
+                draft_gno_with_evidence(state, ctx, false, Some(String::new()));
+            } else {
+                conversation::note(state, ctx, "chat_review_needed");
+            }
+        }
+    }
+}
+
 fn draft_gno(state: &mut AppState, ctx: &mut ReducerContext<AppState>, clarification: bool) {
+    draft_gno_with_evidence(state, ctx, clarification, None);
+}
+
+fn draft_gno_with_evidence(
+    state: &mut AppState,
+    ctx: &mut ReducerContext<AppState>,
+    clarification: bool,
+    evidence: Option<String>,
+) {
     let Some(market) = &state.market else { return };
     let previous = clarification
         .then(|| {
@@ -311,7 +507,11 @@ fn draft_gno(state: &mut AppState, ctx: &mut ReducerContext<AppState>, clarifica
                 .rfind(|turn| turn.evidence.is_some())
         })
         .flatten();
-    let turn = OrderTurn::new(state.text.trim().to_owned(), previous, market);
+    let message = state.text.trim().to_owned();
+    let turn = match evidence {
+        Some(evidence) => OrderTurn::resolved(message, Some(evidence)),
+        None => OrderTurn::new(message, previous, market),
+    };
     let text = state
         .conversation
         .iter()
@@ -326,6 +526,7 @@ fn draft_gno(state: &mut AppState, ctx: &mut ReducerContext<AppState>, clarifica
     }
     state.conversation.push(turn);
     state.pending_quote = None;
+    state.paused_review = None;
     state.text.clear();
     state.stage = Stage::Interpreting;
     state.error = None;
@@ -352,12 +553,23 @@ fn connect_for_quote(state: &mut AppState, ctx: &mut ReducerContext<AppState>) {
 
 #[fission_reducer(Interpreted)]
 fn interpreted(state: &mut AppState, ctx: &mut ReducerContext<AppState>) {
-    let (Stage::Interpreting, Some(market), Some(input)) =
+    let (Stage::Interpreting, Some(market), Some(mut input)) =
         (&state.stage, &state.market, ctx.input.job_ok(INTERPRET))
     else {
         return;
     };
     state.stage = Stage::Draft;
+    if let Some(input_amount) = state.selected_input {
+        input.draft.input_token.get_or_insert_with(|| "GNOT".into());
+        input
+            .draft
+            .output_token
+            .get_or_insert_with(|| market.symbol.clone());
+        input.draft.input_amount = Some(crate::intent::human_units(
+            input_amount,
+            crate::intent::INPUT_DECIMALS,
+        ));
+    }
     if let Err(problem) = input.draft.check(&input.request.text, market) {
         if let Some(turn) = state.conversation.last_mut() {
             turn.response = Some(problem);
@@ -389,6 +601,7 @@ fn quote_order(state: &mut AppState, ctx: &mut ReducerContext<AppState>) {
         return;
     }
     order.request.signer = signer;
+    state.paused_review = None;
     if state.remainder_requested {
         remainder::request_options(state, ctx, order, None, None);
         return;
@@ -416,6 +629,7 @@ fn interpret_failed(state: &mut AppState, ctx: &mut ReducerContext<AppState>) {
 fn quoted(state: &mut AppState, ctx: &mut ReducerContext<AppState>) {
     if let (Stage::Quoting, Some(review)) = (&state.stage, ctx.input.job_ok(QUOTE)) {
         state.stage = Stage::Reviewing(review);
+        conversation::show_review(ctx);
     }
 }
 
@@ -439,6 +653,7 @@ fn edit(state: &mut AppState) {
         {
             state.conversation.clear();
             state.pending_quote = None;
+            state.selected_input = None;
             state.text.clear();
             state.remainder_requested = false;
         }
@@ -451,10 +666,13 @@ fn edit(state: &mut AppState) {
 
 #[fission_reducer(NewConversation)]
 fn new_conversation(state: &mut AppState) {
-    if matches!(state.stage, Stage::Draft) {
+    if state.stage.accepts_message() {
+        state.stage = Stage::Draft;
         state.solana.reset_order();
         state.conversation.clear();
         state.pending_quote = None;
+        state.selected_input = None;
+        state.paused_review = None;
         state.quote_after_connect = false;
         state.remainder_requested = false;
         state.stake_after_connect = None;

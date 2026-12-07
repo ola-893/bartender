@@ -167,17 +167,22 @@ impl From<OrderPanel> for Widget {
             );
         }
         let chatting = !state.conversation.is_empty()
-            && matches!(
-                state.stage,
-                Stage::Draft
-                    | Stage::Interpreting
-                    | Stage::Exploring
-                    | Stage::Quoting
-                    | Stage::Discovering
-            );
+            && (state.stage.is_review()
+                || matches!(
+                    state.stage,
+                    Stage::Draft
+                        | Stage::Interpreting
+                        | Stage::Exploring
+                        | Stage::Quoting
+                        | Stage::Discovering
+                ));
         if chatting {
             if !matches!(state.stage, Stage::Draft) {
-                children.push(body);
+                children.push(if state.stage.is_review() {
+                    body.id(WidgetId::explicit(super::conversation::REVIEW_CARD))
+                } else {
+                    body
+                });
             }
             return Container::new(Column {
                 gap: Some(theme.spacing.m),
@@ -225,11 +230,15 @@ impl From<IntentForm> for Widget {
         let theme = &view.env().theme.tokens;
         let has_request = !state.text.trim().is_empty();
         let ready = state.pending_quote.is_some() || state.solana.draft.is_some();
-        let busy = !matches!(state.stage, Stage::Draft);
-        let disabled =
-            busy || state.connecting || state.solana.connecting || (!has_request && !ready);
+        let busy = !state.stage.accepts_message();
+        let disabled = busy
+            || state.connecting
+            || state.solana.connecting
+            || (!has_request && (!ready || state.stage.is_review()));
         let connected = tavern::signer(state).is_some();
-        let (label, submit) = if state.solana.draft.is_some() && !has_request {
+        let (label, submit) = if state.stage.is_review() {
+            ("send_order", ctx.bind(Prepare, reduce!(prepare)))
+        } else if state.solana.draft.is_some() && !has_request {
             (
                 if state.solana.account.is_some() {
                     "sol_review_title"

@@ -1,6 +1,6 @@
 use crate::exploration::{Capabilities, ExploreAnswer, ExploreRequest, PoolLookup, Topic};
-use crate::market_data::{asks_for_market, assets, has_window, window_minutes};
-use crate::networks::{Network, NATIVE_NETWORKS};
+use crate::market_data::{asks_for_market, assets, has_window, window};
+use crate::networks::{Asset, Network, NATIVE_NETWORKS};
 use crate::questions::{quote_input, QuoteInput};
 
 use super::{market_data::Kraken, Inference, SwapPack};
@@ -30,13 +30,15 @@ pub async fn explore(
     };
     let mut reference_assets = assets(&input.question);
     let market_follow_up = input.topic == Topic::Help
-        && reference_assets.is_empty()
-        && has_window(&input.question)
-        && input
-            .previous_question
-            .as_deref()
-            .is_some_and(asks_for_market);
-    if market_follow_up {
+        && input.prior_market_window.is_some()
+        && (has_window(&input.question)
+            || (!reference_assets.is_empty()
+                && input
+                    .question
+                    .to_lowercase()
+                    .trim_start()
+                    .starts_with("what about ")));
+    if market_follow_up && reference_assets.is_empty() {
         reference_assets = assets(input.previous_question.as_deref().unwrap_or_default());
     }
     let (topic, model_unavailable) = if market_follow_up {
@@ -56,7 +58,16 @@ pub async fn explore(
     } else {
         (input.topic, false)
     };
-    let pool = if topic == Topic::PoolQuote && input.solana_context {
+    let lower = input.question.to_lowercase();
+    let incompatible_pool = input.solana_context
+        || (market.chain != crate::intent::ONYX && lower.contains("onyx"))
+        || lower.split_whitespace().any(|word| {
+            matches!(
+                word.trim_end_matches(['.', '?']),
+                "sui" | "mainnet" | "arbitrum"
+            )
+        });
+    let pool = if topic == Topic::PoolQuote && incompatible_pool {
         Some(PoolLookup::Unsupported)
     } else if topic == Topic::PoolQuote {
         Some(match quote_input(&input.question, &market.symbol) {
@@ -70,10 +81,21 @@ pub async fn explore(
     } else {
         None
     };
+    let mut alternatives = Vec::new();
+    if topic == Topic::Compare && !incompatible_pool {
+        if let Some([first, second]) = crate::dialogue::comparison_amounts(&input.question) {
+            let (first, second) = tokio::join!(pack.pool_quote(first), pack.pool_quote(second));
+            alternatives.extend(first.into_iter().chain(second));
+        }
+    }
     let mut market_references = Vec::new();
     if matches!(topic, Topic::Bitcoin | Topic::MarketReference) || asks_for_market(&input.question)
     {
-        let window = window_minutes(&input.question);
+        let window = if market_follow_up && !has_window(&input.question) {
+            input.prior_market_window
+        } else {
+            window(&input.question)
+        };
         let mut requests = tokio::task::JoinSet::new();
         for (index, asset) in reference_assets.into_iter().enumerate() {
             let kraken = kraken.clone();
@@ -89,29 +111,47 @@ pub async fn explore(
             .map(|(_, reference)| reference)
             .collect();
     }
-    let market_goal = if market_references.is_empty() {
-        None
-    } else {
-        tokio::time::timeout(
-            std::time::Duration::from_secs(8),
-            inference.market_goal(
-                &input.question,
-                &market_references,
-                &capabilities,
-                input.model.as_ref(),
-            ),
-        )
-        .await
-        .ok()
-        .and_then(Result::ok)
-    };
-    Ok(ExploreAnswer {
+    let fees = topic == Topic::Fees && !input.solana_context;
+    let mut answer = ExploreAnswer {
         topic,
         capabilities,
         pool,
+        alternatives,
         model_unavailable,
         solana_context: input.solana_context,
         market_references,
-        market_goal,
-    })
+        market_goal: None,
+        network_fee_ugnot: fees.then_some(market.fee_estimate_ugnot),
+        pool_fee_tier: fees.then_some(market.fee_tier),
+        concise: true,
+        token: if topic == Topic::Token {
+            let words: Vec<_> = lower.split(|ch: char| !ch.is_alphanumeric()).collect();
+            [
+                (Asset::Gnot, "gnot"),
+                (Asset::Gns, "gns"),
+                (Asset::Sol, "sol"),
+            ]
+            .into_iter()
+            .find(|(_, name)| words.contains(name))
+            .map(|(asset, _)| asset)
+        } else {
+            None
+        },
+    };
+    if !answer.market_references.is_empty()
+        || answer.pool.is_some()
+        || fees
+        || topic == Topic::Compare
+    {
+        if let Ok(Ok((goal, concise))) = tokio::time::timeout(
+            std::time::Duration::from_secs(6),
+            inference.exploration_wording(&input.question, &answer, input.model.as_ref()),
+        )
+        .await
+        {
+            answer.market_goal = Some(goal);
+            answer.concise = concise;
+        }
+    }
+    Ok(answer)
 }

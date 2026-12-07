@@ -279,6 +279,14 @@ fn balance_read(state: &mut AppState, ctx: &mut ReducerContext<AppState>) {
 }
 
 pub(super) fn prepare_order(state: &mut AppState, ctx: &mut ReducerContext<AppState>) {
+    prepare_with_evidence(state, ctx, None);
+}
+
+pub(super) fn prepare_with_evidence(
+    state: &mut AppState,
+    ctx: &mut ReducerContext<AppState>,
+    evidence: Option<String>,
+) {
     if state.text.trim().is_empty() {
         if state.solana.draft.is_some() {
             if state.solana.account.is_some() {
@@ -298,19 +306,17 @@ pub(super) fn prepare_order(state: &mut AppState, ctx: &mut ReducerContext<AppSt
         .filter_map(|turn| turn.evidence.clone())
         .collect();
     let message = state.text.trim().to_owned();
-    turns.push(message.clone());
+    let evidence = evidence.unwrap_or_else(|| message.clone());
+    turns.push(evidence.clone());
     if turns.iter().map(String::len).sum::<usize>() + turns.len() > 4096 {
         state.error = Some("Start a new order with the current transfer details.".into());
         return;
     }
-    state.conversation.push(OrderTurn {
-        evidence: Some(message.clone()),
-        message,
-        response: None,
-        solana_question: None,
-        explanation: None,
-    });
+    state
+        .conversation
+        .push(OrderTurn::resolved(message, Some(evidence)));
     state.solana.draft = None;
+    state.paused_review = None;
     state.text.clear();
     state.error = None;
     state.stage = Stage::Interpreting;
@@ -370,6 +376,7 @@ fn draft_failed(state: &mut AppState, ctx: &mut ReducerContext<AppState>) {
 fn reviewed(state: &mut AppState, ctx: &mut ReducerContext<AppState>) {
     if let Some(review) = ctx.input.job_ok(SOL_REVIEW) {
         state.stage = Stage::ReviewingSolana(review);
+        conversation::show_review(ctx);
     }
 }
 

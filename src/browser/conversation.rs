@@ -4,6 +4,7 @@ use fission::op::{AlignItems, JustifyContent};
 
 pub(super) const TRANSCRIPT: &str = "bartender.conversation";
 const LATEST_TURN: &str = "bartender.latest-turn";
+pub(super) const REVIEW_CARD: &str = "bartender.review-card";
 
 pub(super) fn show_latest(ctx: &mut ReducerContext<AppState>) {
     ctx.effects.scroll_into_view(ScrollIntoViewRequest {
@@ -24,6 +25,20 @@ pub(super) struct OrderTurn {
     pub response: Option<OrderProblem>,
     pub solana_question: Option<crate::solana::Clarify>,
     pub explanation: Option<Read<crate::exploration::ExploreAnswer>>,
+    pub note: Option<&'static str>,
+    pub order_turn: bool,
+}
+
+pub(super) fn show_review(ctx: &mut ReducerContext<AppState>) {
+    ctx.effects.scroll_into_view(ScrollIntoViewRequest {
+        container: Some(WidgetId::explicit(TRANSCRIPT)),
+        target: WidgetId::explicit(REVIEW_CARD),
+        axis: ScrollAxis::Vertical,
+        alignment: ScrollAlignment::Start,
+        padding: [0.0; 4],
+        behavior: ScrollBehavior::Instant,
+        if_needed: false,
+    });
 }
 
 impl OrderTurn {
@@ -41,8 +56,40 @@ impl OrderTurn {
             response: None,
             solana_question: None,
             explanation: None,
+            note: None,
+            order_turn: true,
         }
     }
+
+    pub fn resolved(message: String, evidence: Option<String>) -> Self {
+        let order_turn = evidence.is_some();
+        Self {
+            message,
+            evidence,
+            response: None,
+            solana_question: None,
+            explanation: None,
+            note: None,
+            order_turn,
+        }
+    }
+}
+
+pub(super) fn note(state: &mut AppState, ctx: &mut ReducerContext<AppState>, key: &'static str) {
+    note_with_evidence(state, ctx, key, None);
+}
+
+pub(super) fn note_with_evidence(
+    state: &mut AppState,
+    ctx: &mut ReducerContext<AppState>,
+    key: &'static str,
+    evidence: Option<String>,
+) {
+    let mut turn = OrderTurn::resolved(std::mem::take(&mut state.text), evidence);
+    turn.note = Some(key);
+    state.conversation.push(turn);
+    state.error = None;
+    show_latest(ctx);
 }
 
 pub(super) struct Conversation {
@@ -114,6 +161,16 @@ impl From<Conversation> for Widget {
                     .into(),
                 );
             }
+            if let Some(key) = turn.note {
+                children.push(
+                    Message {
+                        text: super::screen::translated(view.env(), key),
+                        user: false,
+                        width: conversation.width,
+                    }
+                    .into(),
+                );
+            }
         }
         if matches!(state.stage, Stage::Draft)
             && state.conversation.last().is_some_and(|turn| matches!(
@@ -124,7 +181,7 @@ impl From<Conversation> for Widget {
         {
             children.push(super::screen::action(
                 "draft_this_swap", "draft-explored-swap",
-                ctx.bind(super::exploration::ChooseExploredSwap, reduce!(super::exploration::choose_swap)),
+                ctx.bind(super::exploration::ChooseExploredSwap(super::screen::translated(view.env(), "draft_this_swap")), reduce!(super::exploration::choose_swap)),
                 false, true,
             ));
         }

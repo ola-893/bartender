@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+pub mod dialogue;
 pub mod exploration;
 pub mod ibc;
 pub mod intent;

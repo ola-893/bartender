@@ -157,7 +157,8 @@ pub fn question(text: &str) -> Option<Topic> {
             [
                 "what" | "why" | "how" | "explain" | "qué" | "cómo" | "cuál" | "explica",
                 ..
-            ] | ["can" | "could" | "should", "i", ..]
+            ] | ["compare", ..]
+                | ["can" | "could" | "should", "i", ..]
                 | ["tell", "me", ..]
                 | ["show", "me", ..]
                 | ["quote" | "cotiza", ..]
@@ -167,7 +168,16 @@ pub fn question(text: &str) -> Option<Topic> {
     if !is_question {
         return None;
     }
-    Some(if bitcoin {
+    Some(if mentions(&["compare", "versus"]) && mentions(&["gnot"]) {
+        Topic::Compare
+    } else if mentions(&["gns", "gnot", "sol"])
+        && !mentions(&["fee", "fees", "staking", "stake", "get", "receive", "quote"])
+        && (lower.starts_with("what is ")
+            || lower.starts_with("what's ")
+            || lower.starts_with("explain "))
+    {
+        Topic::Token
+    } else if bitcoin {
         Topic::Bitcoin
     } else if mentions(&["slippage", "deslizamiento"]) || lower.contains("price impact") {
         Topic::Slippage

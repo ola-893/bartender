@@ -25,6 +25,13 @@ pub enum Stage {
 }
 
 impl Stage {
+    pub fn is_review(&self) -> bool {
+        matches!(self, Self::Reviewing(_) | Self::ReviewingSolana(_))
+    }
+
+    pub fn accepts_message(&self) -> bool {
+        matches!(self, Self::Draft) || self.is_review()
+    }
     pub fn begin_signing(&mut self, now: u64) -> Result<Review, &'static str> {
         let Self::Reviewing(review) = self else {
             return Err("Review the quoted terms before signing.");

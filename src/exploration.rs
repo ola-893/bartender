@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::intent::KegQuote;
-use crate::market_data::{MarketGoal, MarketReference};
+use crate::market_data::{MarketGoal, MarketReference, MarketWindow};
 use crate::models::ModelSelection;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -14,9 +14,11 @@ pub enum Topic {
     ReduceExposure,
     Profit,
     PoolQuote,
+    Compare,
     Slippage,
     Fees,
     Staking,
+    Token,
     Capabilities,
     Help,
 }
@@ -29,6 +31,8 @@ pub struct ExploreRequest {
     pub model: Option<ModelSelection>,
     #[serde(default)]
     pub solana_context: bool,
+    #[serde(default)]
+    pub prior_market_window: Option<MarketWindow>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -53,8 +57,13 @@ pub struct ExploreAnswer {
     pub topic: Topic,
     pub capabilities: Capabilities,
     pub pool: Option<PoolLookup>,
+    pub alternatives: Vec<KegQuote>,
     pub model_unavailable: bool,
     pub solana_context: bool,
     pub market_references: Vec<MarketReference>,
     pub market_goal: Option<MarketGoal>,
+    pub network_fee_ugnot: Option<u64>,
+    pub pool_fee_tier: Option<u32>,
+    pub concise: bool,
+    pub token: Option<crate::networks::Asset>,
 }
