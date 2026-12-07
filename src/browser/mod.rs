@@ -4,10 +4,12 @@ mod conversation;
 mod history;
 mod landing_art;
 mod model_picker;
+mod phantom;
 mod prompts;
 mod remainder;
 mod screen;
 mod shell;
+mod solana_ui;
 mod tavern;
 mod wallet;
 
@@ -37,6 +39,7 @@ include!(concat!(env!("OUT_DIR"), "/design.rs"));
 #[derive(Debug, Default)]
 pub struct AppState {
     market: Option<Market>,
+    solana: solana::SolanaState,
     models: Option<ModelCatalog>,
     model: Option<ModelSelection>,
     model_menu_open: bool,
@@ -69,15 +72,15 @@ pub struct AppState {
 impl GlobalState for AppState {}
 
 macro_rules! job {
-    ($job:ident, $ref:ident, $req:ty, $ok:ty) => {
-        struct $job;
+    ($vis:vis $job:ident, $ref:ident, $req:ty, $ok:ty) => {
+        $vis struct $job;
         impl fission::core::JobSpec for $job {
             type Request = $req;
             type Ok = $ok;
             type Err = String;
             const NAME: &'static str = stringify!($job);
         }
-        const $ref: fission::core::JobRef<$job> = fission::core::JobRef::new(stringify!($job));
+        $vis const $ref: fission::core::JobRef<$job> = fission::core::JobRef::new(stringify!($job));
     };
 }
 
@@ -101,6 +104,8 @@ job!(
     (u64, String, Result<WalletBalances, String>)
 );
 
+mod solana;
+
 #[fission_reducer(Started)]
 fn started(state: &mut AppState, ctx: &mut ReducerContext<AppState>) {
     ctx.effects
@@ -108,6 +113,7 @@ fn started(state: &mut AppState, ctx: &mut ReducerContext<AppState>) {
         .on_ok(MarketLoaded.into())
         .on_err(MarketFailed.into());
     model_picker::load_models(state, ctx);
+    solana::startup(ctx);
     ctx.effects
         .app(LOAD_HISTORY, ())
         .on_ok(tavern::HistoryLoaded.into())
@@ -201,10 +207,14 @@ fn edit_intent(state: &mut AppState, ctx: &mut ReducerContext<AppState>) {
 
 #[fission_reducer(Prepare)]
 fn prepare(state: &mut AppState, ctx: &mut ReducerContext<AppState>) {
-    let Some(market) = &state.market else { return };
-    if !matches!(state.stage, Stage::Draft) || state.connecting {
+    if !matches!(state.stage, Stage::Draft) || state.connecting || state.solana.connecting {
         return;
     }
+    if state.solana.in_conversation || crate::solana::mentions_sol(&state.text) {
+        solana::prepare_order(state, ctx);
+        return;
+    }
+    let Some(market) = &state.market else { return };
     if state.text.trim().is_empty() {
         if state.pending_quote.is_some() {
             quote_order(state, ctx);
@@ -370,6 +380,7 @@ fn edit(state: &mut AppState) {
 #[fission_reducer(NewConversation)]
 fn new_conversation(state: &mut AppState) {
     if matches!(state.stage, Stage::Draft) {
+        state.solana.reset_order();
         state.conversation.clear();
         state.pending_quote = None;
         state.quote_after_connect = false;
@@ -579,6 +590,7 @@ pub fn now() -> u64 {
 #[wasm_bindgen::prelude::wasm_bindgen(start)]
 pub fn run() -> Result<(), wasm_bindgen::JsValue> {
     console_error_panic_hook::set_once();
+    phantom::discover()?;
     let environment = environment();
     WebApp::<AppState, _>::new(BartenderScreen)
         .with_design_system::<BartenderDesign>(DesignMode::Dark)
@@ -626,6 +638,20 @@ pub fn run() -> Result<(), wasm_bindgen::JsValue> {
             jobs.register_job(CONFIRM, |request, _| async move {
                 post("/api/confirm", &request).await
             });
+            jobs.register_job(solana::SOL_INIT, |(), _| solana::load());
+            jobs.register_job(solana::SOL_CONNECT, |silent, _| phantom::connect(silent));
+            jobs.register_job(solana::SOL_DRAFT, |request, _| async move {
+                post("/api/solana/interpret", &request).await
+            });
+            jobs.register_job(solana::SOL_REVIEW, |request, _| async move {
+                post("/api/solana/review", &request).await
+            });
+            jobs.register_job(solana::SOL_SEND, |review, _| {
+                solana::sign_and_submit(review)
+            });
+            jobs.register_job(solana::SOL_TRACK, |records, _| solana::track(records));
+            jobs.register_job(solana::SOL_TICK, |(), _| solana::delay());
+            jobs.register_job(solana::SOL_BALANCE, |owner, _| solana::read_balance(owner));
         })
         .run()
         .map_err(|error| wasm_bindgen::JsValue::from_str(&error.to_string()))

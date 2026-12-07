@@ -43,6 +43,7 @@ impl From<BartenderScreen> for Widget {
         ctx.register::<KegLoaded, _>(reduce!(keg_loaded));
         ctx.register::<KegFailed, _>(reduce!(keg_failed));
         ctx.register::<BalancesLoaded, _>(reduce!(balances_loaded));
+        super::solana::register(&ctx);
 
         let theme = &view.env().theme.tokens;
         let (width, height) = viewport();
@@ -133,7 +134,7 @@ impl From<Masthead> for Widget {
         let (ctx, view) = fission::build::current::<AppState>();
         let theme = &view.env().theme.tokens;
         let wallet = action(
-            if signer(view.state()).is_some() {
+            if signer(view.state()).is_some() || view.state().solana.account.is_some() {
                 "wallet"
             } else {
                 "wallet_connect"

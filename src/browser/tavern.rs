@@ -55,6 +55,7 @@ pub(super) fn go(state: &mut AppState, page: Page, ctx: &mut ReducerContext<AppS
         }
         Page::Cellar => {
             load_balances(state, ctx);
+            super::solana::refresh_balance(state, super::solana::RefreshSolBalance, ctx);
         }
     }
 }

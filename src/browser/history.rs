@@ -20,7 +20,7 @@ impl Entry {
     }
 }
 
-fn storage() -> Result<web_sys::Storage, String> {
+pub(super) fn storage() -> Result<web_sys::Storage, String> {
     web_sys::window()
         .and_then(|window| window.local_storage().ok().flatten())
         .ok_or_else(|| {

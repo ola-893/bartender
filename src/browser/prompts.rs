@@ -39,6 +39,15 @@ impl From<StarterPrompts> for Widget {
                 ));
             }
         }
+        if crate::networks::NATIVE_NETWORKS.contains(&crate::networks::Network::SolanaDevnet) {
+            children.push(chip(
+                "sol_prompt",
+                ctx.bind(
+                    ChoosePrompt(translated(view.env(), "sol_example")),
+                    reduce!(choose_prompt),
+                ),
+            ));
+        }
         children.extend(widgets![
             super::cellar::Keg,
             chip("prompt_stashes", ctx.bind(Go(Page::Cellar), reduce!(go))),

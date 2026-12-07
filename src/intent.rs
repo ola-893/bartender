@@ -9,7 +9,7 @@ pub const INPUT_DENOM: &str = "ugnot";
 pub const INPUT_DECIMALS: u32 = 6;
 pub const BPS: u64 = 10_000;
 pub const EXPIRY_SECONDS: u64 = 300;
-pub const ONYX: &str = "onyx-1";
+pub const ONYX: &str = crate::networks::ONYX_ID;
 pub const LOCAL: &str = "bartender-local";
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

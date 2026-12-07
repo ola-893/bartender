@@ -22,6 +22,7 @@ pub(super) struct OrderTurn {
     pub message: String,
     pub evidence: String,
     pub response: Option<OrderProblem>,
+    pub solana_question: Option<crate::solana::Clarify>,
 }
 
 impl OrderTurn {
@@ -37,6 +38,7 @@ impl OrderTurn {
             message,
             evidence,
             response: None,
+            solana_question: None,
         }
     }
 }
@@ -57,6 +59,22 @@ impl From<Conversation> for Widget {
                 }
                 .into(),
             );
+            if let Some(question) = turn.solana_question {
+                use crate::solana::Clarify::*;
+                let key = match question {
+                    Amount => "sol_ask_amount",
+                    Recipient => "sol_ask_recipient",
+                    Unsupported => "sol_ask_supported",
+                    Network => "sol_ask_network",
+                };
+                children.push(
+                    Message {
+                        text: super::screen::translated(view.env(), key),
+                        user: false,
+                    }
+                    .into(),
+                );
+            }
             if let Some(response) = &turn.response {
                 let text = response.field.map_or_else(
                     || response.message.clone(),
@@ -76,6 +94,15 @@ impl From<Conversation> for Widget {
             children.push(
                 Message {
                     text: super::screen::translated(view.env(), "order_ready"),
+                    user: false,
+                }
+                .into(),
+            );
+        }
+        if state.solana.draft.is_some() && state.solana.account.is_none() {
+            children.push(
+                Message {
+                    text: super::screen::translated(view.env(), "sol_connect_to_review"),
                     user: false,
                 }
                 .into(),

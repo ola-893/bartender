@@ -12,9 +12,10 @@ mod server {
     };
     use bartender::{
         intent::{ConfirmRequest, QuoteRequest},
-        local::{Inference, SwapPack},
+        local::{Inference, SolanaPack, SwapPack},
         models::InferenceRequest,
         remainder::{RemainderRequest, StakeOnlyRequest},
+        solana::{InterpretSol, Pending, PrepareRequest, Review as SolReview, SubmitRequest},
     };
     use serde_json::json;
     use tower_http::{
@@ -26,6 +27,7 @@ mod server {
     struct App {
         inference: Inference,
         pack: SwapPack,
+        solana: SolanaPack,
         origin: String,
     }
 
@@ -40,6 +42,7 @@ mod server {
                 read("BARTENDER_MODEL", "qwen2.5:1.5b"),
             )?,
             pack: SwapPack::from_env()?,
+            solana: SolanaPack::from_env()?,
             origin,
         };
         let directory = PathBuf::from(read("BARTENDER_WEB_DIR", "platforms/web"));
@@ -55,6 +58,12 @@ mod server {
             .route("/api/remainder", post(remainder))
             .route("/api/stake-only", post(stake_only))
             .route("/api/confirm", post(confirm))
+            .route("/api/solana/interpret", post(sol_interpret))
+            .route("/api/solana/balance", get(sol_balance))
+            .route("/api/solana/review", post(sol_review))
+            .route("/api/solana/check", post(sol_check))
+            .route("/api/solana/submit", post(sol_submit))
+            .route("/api/solana/status", post(sol_status))
             .layer(DefaultBodyLimit::max(16_384))
             .nest_service("/assets", ServeDir::new("assets"))
             .fallback_service(ServeDir::new(directory))
@@ -175,6 +184,79 @@ mod server {
         }
         match app.pack.stake_only(request).await {
             Ok(review) => Json(review).into_response(),
+            Err(error) => invalid(error),
+        }
+    }
+
+    async fn sol_interpret(
+        State(app): State<App>,
+        headers: HeaderMap,
+        Json(request): Json<InterpretSol>,
+    ) -> impl IntoResponse {
+        if let Err(error) = same_host(&app, &headers, true) {
+            return error.into_response();
+        }
+        sol_result(app.inference.interpret_sol(request).await)
+    }
+
+    async fn sol_balance(
+        State(app): State<App>,
+        headers: HeaderMap,
+        Query(query): Query<CellarQuery>,
+    ) -> impl IntoResponse {
+        if let Err(error) = same_host(&app, &headers, false) {
+            return error.into_response();
+        }
+        sol_result(app.solana.balance(query.address).await)
+    }
+
+    async fn sol_review(
+        State(app): State<App>,
+        headers: HeaderMap,
+        Json(request): Json<PrepareRequest>,
+    ) -> impl IntoResponse {
+        if let Err(error) = same_host(&app, &headers, true) {
+            return error.into_response();
+        }
+        sol_result(app.solana.prepare(request).await)
+    }
+
+    async fn sol_check(
+        State(app): State<App>,
+        headers: HeaderMap,
+        Json(review): Json<SolReview>,
+    ) -> impl IntoResponse {
+        if let Err(error) = same_host(&app, &headers, true) {
+            return error.into_response();
+        }
+        sol_result(app.solana.check(&review).await)
+    }
+
+    async fn sol_submit(
+        State(app): State<App>,
+        headers: HeaderMap,
+        Json(request): Json<SubmitRequest>,
+    ) -> impl IntoResponse {
+        if let Err(error) = same_host(&app, &headers, true) {
+            return error.into_response();
+        }
+        sol_result(app.solana.submit(request).await)
+    }
+
+    async fn sol_status(
+        State(app): State<App>,
+        headers: HeaderMap,
+        Json(request): Json<Pending>,
+    ) -> impl IntoResponse {
+        if let Err(error) = same_host(&app, &headers, true) {
+            return error.into_response();
+        }
+        sol_result(app.solana.status(&request).await)
+    }
+
+    fn sol_result<T: serde::Serialize>(result: Result<T, String>) -> axum::response::Response {
+        match result {
+            Ok(value) => Json(value).into_response(),
             Err(error) => invalid(error),
         }
     }

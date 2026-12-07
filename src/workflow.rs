@@ -9,6 +9,8 @@ pub enum Stage {
     Discovering,
     Choosing(crate::remainder::RemainderOptions),
     Reviewing(Review),
+    ReviewingSolana(crate::solana::Review),
+    SigningSolana(crate::solana::Review),
     Signing(Review),
     Confirming {
         review: Review,

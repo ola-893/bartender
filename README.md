@@ -1,8 +1,21 @@
 # Bartender
 
-Bartender turns a plain-English request into a reviewed, exact-input Gno swap and one output split. It runs on your computer, uses a local model, and hands the reviewed transaction to Adena or the official `gnokey` wallet. Gno executes the swap and split in one transaction and records the actual result.
+Bartender turns a plain-English request into a reviewed testnet transaction. On Gno Onyx it supports exact-input swaps, payments, and staking with Adena. On Solana Devnet it sends native SOL with the Phantom browser extension. Ollama is the default for both networks and needs no hosted API key.
 
 The pack supports native test GNOT into GNS on Onyx. The local simulation calls the output **Token X** and runs a deterministic liquidity fixture. It uses the same Bartender realm, wallet message format, and limits as the Onyx configuration.
+
+## Send SOL on Devnet
+
+1. Start Ollama, pull `qwen2.5:1.5b`, and build and run Bartender using the commands below. The default Solana endpoint is the official Devnet RPC. Set `BARTENDER_SOLANA_RPC` to a different HTTPS Devnet RPC if needed. Bartender checks the cluster genesis hash before review, signing, submission, and confirmation. [Solana public RPC endpoints](https://solana.com/developers/docs/references/clusters)
+2. Install and unlock **Phantom** in Chrome. In Phantom, open **Settings → Developer Settings**, enable **Testnet Mode**, and select **Solana Devnet**. Keep **Auto-Confirm on localhost** off when testing the review and approval flow. [Phantom testnet settings](https://help.phantom.com/articles/5997313271699) · [Phantom developer settings](https://help.phantom.com/articles/28951369255699)
+3. Copy the Phantom Devnet address and request test SOL at the [official faucet](https://faucet.solana.com/). For the example, fund at least **0.010005 Devnet SOL** for the transfer and its observed 5,000-lamport fee. Request **0.02 SOL** or the minimum the faucet offers, then check the actual fee in the review. The Devnet RPC returned code `410` when asked for a direct airdrop.
+4. In **Order**, say “Send 0.01 devnet SOL to this address.” Reply with the full Solana recipient address. Connect Phantom when prompted. **Cellar** also connects Phantom and displays its Devnet SOL balance alongside the Gno wallet.
+5. Review **Solana Devnet**, the signer and recipient, the amount, and the estimated fee. Choose **Sign in Phantom** and approve the exact transaction in the extension. If the blockhash expires, use **Get fresh review** before opening Phantom again.
+6. On the **Chalkboard**, wait for **Transfer confirmed** and open **View on Solana Explorer**. Reloading while the order is pending resumes tracking its saved signature. To verify the destination independently, compare `solana --url devnet balance RECIPIENT` before and after, or inspect the transaction's recipient pre- and post-balances.
+
+The local Qwen conversation and an unsigned Devnet simulation of **0.01 SOL** with a **0.000005 SOL** fee have been verified. The live Chrome wallet approval and resulting transaction link are pending a funded Phantom Devnet account and approval.
+
+Native network configuration lives in [src/networks.rs](src/networks.rs). This release enables native orders on Onyx and Devnet. Bridge routes have their own configuration and are outside this release.
 
 ## Try the complete flow locally
 

@@ -3,7 +3,7 @@ name = "bartender"
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
-description = "A local intent engine for testnet Gno swaps"
+description = "A local intent engine for Gno Onyx and Solana Devnet"
 repository = "https://github.com/ola-893/bartender"
 
 [features]
@@ -14,6 +14,7 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 bech32 = "0.11"
+bs58 = "0.5"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
@@ -22,6 +23,7 @@ sha2 = "0.10"
 anyhow = "1"
 axum = "0.8"
 base64 = "0.22"
+ed25519-dalek = "2.2"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "process", "time"] }
 tower-http = { version = "0.6", features = ["fs", "set-header"] }
@@ -34,7 +36,7 @@ gloo-net = "0.6"
 js-sys = "0.3"
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
-web-sys = { version = "0.3", features = ["Window", "Location", "HtmlAnchorElement", "Document", "Storage"] }
+web-sys = { version = "0.3", features = ["Window", "CustomEvent", "CustomEventInit", "Event", "EventTarget", "Location", "HtmlAnchorElement", "Document", "Storage"] }
 
 [build-dependencies]
 fission-design-system-codegen = "0.16.0"

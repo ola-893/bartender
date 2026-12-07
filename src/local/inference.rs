@@ -1,7 +1,8 @@
 use crate::intent::Draft;
 use crate::models::{ModelCatalog, ModelSelection, ModelSource};
+use crate::solana::{self, InterpretSol, InterpretedSol, ModelDraft};
 use reqwest::{Client, StatusCode, Url};
-use serde::Deserialize;
+use serde::{de::DeserializeOwned, Deserialize};
 use serde_json::{json, Value};
 use std::time::Duration;
 
@@ -124,6 +125,53 @@ impl Inference {
         if text.trim().is_empty() || text.len() > 4096 {
             return Err("Describe a barter in 1 to 4096 bytes.".into());
         }
+        let (endpoint, id) = self.select_model(model).await?;
+        endpoint.interpret(text, id).await
+    }
+
+    pub async fn interpret_sol(&self, request: InterpretSol) -> Result<InterpretedSol, String> {
+        let text = request.turns.join("\n");
+        if text.trim().is_empty() || text.len() > 4096 {
+            return Err("Describe a SOL transfer in 1 to 4096 bytes.".into());
+        }
+        if !solana::supports_network(&text) {
+            return Ok(InterpretedSol::Clarify(solana::Clarify::Network));
+        }
+        let (endpoint, id) = self.select_model(request.model.as_ref()).await?;
+        let (amounts, recipients) = solana::draft_choices(&request.turns);
+        let schema = json!({
+            "name": "draft_sol_send",
+            "strict": true,
+            "schema": {
+                "type": "object",
+                "properties": {
+                    "amount": {"enum": amounts},
+                    "recipient": {"enum": recipients},
+                    "unsupported": {"enum": [null, "unsupported"]}
+                },
+                "required": ["amount", "recipient", "unsupported"],
+                "additionalProperties": false
+            }
+        });
+        let draft: ModelDraft = endpoint.structured_draft(
+            &text, id, schema,
+            concat!(
+                "Extract one native SOL transfer from the user’s conversation. ",
+                "Choose the explicit SOL amount as a decimal string and the literal base58 recipient. ",
+                "Set a missing or ambiguous field to null. If a later reply contains only a number or ",
+                "only a wallet address, it supplies that field. Keep previous explicit details. ",
+                "Use unsupported only for an explicit additional or different action. ",
+                "Example: 'Send 0.01 devnet SOL to this address' -> ",
+                "{\"amount\":\"0.01\",\"recipient\":null,\"unsupported\":null}.",
+            ),
+        ).await?;
+        Ok(solana::resolve(&request.turns, draft))
+    }
+
+    async fn select_model<'a>(
+        &'a self,
+        model: Option<&'a ModelSelection>,
+    ) -> Result<(&'a Endpoint, &'a str), String> {
         if let Some(selection) = model.filter(|model| model.source == ModelSource::Cloud) {
             let cloud = self
                 .cloud
@@ -137,7 +185,7 @@ impl Inference {
                     "That cloud model is unavailable. Choose a model from the picker.".into(),
                 );
             }
-            return cloud.endpoint.interpret(text, &selection.id).await;
+            return Ok((&cloud.endpoint, &selection.id));
         }
         let id = model.map_or(self.default_model.as_str(), |model| &model.id);
         if !valid_local_id(id) {
@@ -152,7 +200,7 @@ impl Inference {
             }
             _ => {}
         }
-        self.local.interpret(text, id).await
+        Ok((&self.local, id))
     }
 }
 
@@ -250,16 +298,6 @@ impl Endpoint {
     }
 
     async fn interpret(&self, text: &str, model: &str) -> Result<Draft, String> {
-        let cloud = self.key.is_some();
-        let location = if cloud { "Cloud" } else { "Local" };
-        let endpoint = self
-            .base
-            .join("chat/completions")
-            .map_err(|_| "Invalid inference endpoint.")?;
-        let mut transport = self.client.post(endpoint);
-        if let Some(key) = &self.key {
-            transport = transport.bearer_auth(key);
-        }
         let fields = [
             "input_token",
             "input_amount",
@@ -271,16 +309,12 @@ impl Endpoint {
             "stake_remainder",
         ];
         let properties = fields
-            .into_iter()
-            .map(|field| (field.into(), json!({"type": ["string", "null"]})))
+            .iter()
+            .map(|field| ((*field).into(), json!({"type": ["string", "null"]})))
             .collect::<serde_json::Map<String, Value>>();
-        let request = json!({
-            "model": model,
-            "temperature": 0,
-            "stream": false,
-            "max_tokens": 500,
-            "messages": [
-                {"role":"system", "content": concat!(
+        let schema = json!({"name":"draft_swap","strict":true,
+            "schema":{"type":"object","properties":properties,"required":fields,"additionalProperties":false}});
+        self.structured_draft(text, model, schema, concat!(
                     "Extract terms for one exact-input DeFi swap with one percentage split and optional staking for the signer. Bartender calls swaps barters and pools kegs. ",
                     "Return JSON fields input_token, input_amount, output_token, minimum_output, split_percent, recipient, unsupported, stake_remainder. ",
                     "Copy token symbols or full token paths, and the literal g1 recipient if present. ",
@@ -295,13 +329,36 @@ impl Endpoint {
                     "Do not add, normalize, or guess a token, amount, percentage, or address. ",
                     "Example: 'Swap 10 testnet GNOT for Token X. Send 20% to this wallet and keep the rest. Only proceed if at least 24 Token X.' ",
                     "=> {\"input_token\":\"GNOT\",\"input_amount\":\"10\",\"output_token\":\"Token X\",\"minimum_output\":\"24\",\"split_percent\":\"20\",\"recipient\":null,\"unsupported\":null,\"stake_remainder\":null}"
-                )},
+                )).await
+    }
+
+    async fn structured_draft<T: DeserializeOwned>(
+        &self,
+        text: &str,
+        model: &str,
+        schema: Value,
+        system_prompt: &str,
+    ) -> Result<T, String> {
+        let cloud = self.key.is_some();
+        let location = if cloud { "Cloud" } else { "Local" };
+        let endpoint = self
+            .base
+            .join("chat/completions")
+            .map_err(|_| "Invalid inference endpoint.")?;
+        let mut transport = self.client.post(endpoint);
+        if let Some(key) = &self.key {
+            transport = transport.bearer_auth(key);
+        }
+        let request = json!({
+            "model": model,
+            "temperature": 0,
+            "stream": false,
+            "max_tokens": 500,
+            "messages": [
+                {"role":"system", "content": system_prompt},
                 {"role":"user","content":text}
             ],
-            "response_format": {"type":"json_schema", "json_schema":{
-                "name":"draft_swap","strict":true,
-                "schema":{"type":"object","properties":properties,"required":fields,"additionalProperties":false}
-            }}
+            "response_format": {"type":"json_schema", "json_schema":schema}
         });
         let response = transport.json(&request).send().await.map_err(|_| {
             if cloud {

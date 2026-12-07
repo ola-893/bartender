@@ -19,6 +19,8 @@ impl From<OrderPanel> for Widget {
             Stage::Draft => Widget::from(IntentForm),
             Stage::Interpreting => progress("interpreting"),
             Stage::Quoting => progress("quoting"),
+            Stage::ReviewingSolana(review) => super::solana_ui::SolReview(review.clone()).into(),
+            Stage::SigningSolana(_) => progress("sol_wait_phantom"),
             Stage::Discovering => progress("quoting"),
             Stage::Choosing(options) => super::remainder::DiscoveryPanel(options.clone()).into(),
             Stage::Reviewing(review) => ReviewPanel {
@@ -214,12 +216,21 @@ impl From<IntentForm> for Widget {
         let state = view.state();
         let theme = &view.env().theme.tokens;
         let has_request = !state.text.trim().is_empty();
-        let ready = state.pending_quote.is_some();
+        let ready = state.pending_quote.is_some() || state.solana.draft.is_some();
         let busy = !matches!(state.stage, Stage::Draft);
         let disabled =
-            busy || state.market.is_none() || state.connecting || (!has_request && !ready);
+            busy || state.connecting || state.solana.connecting || (!has_request && !ready);
         let connected = tavern::signer(state).is_some();
-        let (label, submit) = if ready && !has_request && !connected {
+        let (label, submit) = if state.solana.draft.is_some() && !has_request {
+            (
+                if state.solana.account.is_some() {
+                    "sol_review_title"
+                } else {
+                    "sol_connect"
+                },
+                ctx.bind(Prepare, reduce!(prepare)),
+            )
+        } else if ready && !has_request && !connected {
             (
                 "connect_to_quote",
                 ctx.bind(ConnectForQuote, reduce!(connect_for_quote)),

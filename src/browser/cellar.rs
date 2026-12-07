@@ -17,6 +17,23 @@ impl From<Cellar> for Widget {
             .size(theme.typography.heading1_size)
             .family(DISPLAY_FAMILY)
             .color(theme.colors.heading)];
+        children.push(
+            Text::new(tr(
+                if state
+                    .market
+                    .as_ref()
+                    .is_some_and(|market| market.chain == crate::intent::LOCAL)
+                {
+                    "gno_local_title"
+                } else {
+                    "gno_onyx_title"
+                },
+            ))
+            .family(DISPLAY_FAMILY)
+            .size(theme.typography.heading_size)
+            .color(theme.colors.heading)
+            .into(),
+        );
         if let Some(error) = &state.error {
             children.push(Text::new(error.clone()).color(theme.colors.warning).into());
         }
@@ -114,6 +131,7 @@ impl From<Cellar> for Widget {
             _ => empty(),
         };
         children.push(balances);
+        children.push(super::solana_ui::SolCellar.into());
         Container::new(Column {
             gap: Some(theme.spacing.m),
             children,
