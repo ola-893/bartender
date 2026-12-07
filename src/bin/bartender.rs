@@ -11,6 +11,7 @@ mod server {
         Json, Router,
     };
     use bartender::{
+        exploration::ExploreRequest,
         ibc::{TrackRequest, TransferRequest},
         intent::{ConfirmRequest, QuoteRequest},
         local::{IbcPack, Inference, SolanaPack, SwapPack},
@@ -53,6 +54,7 @@ mod server {
             .route("/api/market", get(market))
             .route("/api/models", get(models))
             .route("/api/keg", get(keg))
+            .route("/api/explore", post(explore))
             .route("/api/cellar", get(cellar))
             .route_service("/chalkboard", ServeFile::new(directory.join("index.html")))
             .route_service("/cellar", ServeFile::new(directory.join("index.html")))
@@ -169,6 +171,17 @@ mod server {
             Ok(quote) => Json(quote).into_response(),
             Err(error) => invalid(error),
         }
+    }
+
+    async fn explore(
+        State(app): State<App>,
+        headers: HeaderMap,
+        Json(input): Json<ExploreRequest>,
+    ) -> impl IntoResponse {
+        if let Err(error) = same_host(&app, &headers, true) {
+            return error.into_response();
+        }
+        sol_result(bartender::local::exploration::explore(&app.pack, &app.inference, input).await)
     }
 
     async fn interpret(

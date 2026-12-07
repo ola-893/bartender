@@ -5,6 +5,7 @@ pub enum Stage {
     #[default]
     Draft,
     Interpreting,
+    Exploring,
     Quoting,
     Discovering,
     Choosing(crate::remainder::RemainderOptions),

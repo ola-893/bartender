@@ -291,10 +291,6 @@ pub(super) fn prepare_order(state: &mut AppState, ctx: &mut ReducerContext<AppSt
     }
     if !state.solana.in_conversation {
         state.solana.in_conversation = true;
-        state.conversation.retain(|turn| turn.evidence.is_none());
-        state.pending_quote = None;
-        state.quote_after_connect = false;
-        state.remainder_requested = false;
     }
     let mut turns: Vec<String> = state
         .conversation

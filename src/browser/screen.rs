@@ -21,6 +21,7 @@ impl From<OrderPanel> for Widget {
         let body: Widget = match &state.stage {
             Stage::Draft => Widget::from(IntentForm),
             Stage::Interpreting => progress("interpreting"),
+            Stage::Exploring => progress("exploring"),
             Stage::Quoting => progress("quoting"),
             Stage::ReviewingSolana(review) => super::solana_ui::SolReview(review.clone()).into(),
             Stage::SigningSolana(_) => progress("sol_wait_phantom"),
@@ -168,7 +169,11 @@ impl From<OrderPanel> for Widget {
         let chatting = !state.conversation.is_empty()
             && matches!(
                 state.stage,
-                Stage::Draft | Stage::Interpreting | Stage::Quoting | Stage::Discovering
+                Stage::Draft
+                    | Stage::Interpreting
+                    | Stage::Exploring
+                    | Stage::Quoting
+                    | Stage::Discovering
             );
         if chatting {
             if !matches!(state.stage, Stage::Draft) {

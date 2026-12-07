@@ -1,3 +1,4 @@
+use crate::exploration::Topic;
 use crate::intent::Draft;
 use crate::models::{ModelCatalog, ModelSelection, ModelSource};
 use crate::solana::{self, InterpretSol, InterpretedSol, ModelDraft};
@@ -126,7 +127,52 @@ impl Inference {
             return Err("Describe a barter in 1 to 4096 bytes.".into());
         }
         let (endpoint, id) = self.select_model(model).await?;
-        endpoint.interpret(text, id).await
+        let mut draft = endpoint.interpret(text, id).await?;
+        // Some OpenAI-compatible runners return the string "null" in nullable
+        // fields. Treat it as missing before deterministic validation.
+        for field in [
+            &mut draft.input_token,
+            &mut draft.input_amount,
+            &mut draft.output_token,
+            &mut draft.minimum_output,
+            &mut draft.split_percent,
+            &mut draft.recipient,
+            &mut draft.unsupported,
+            &mut draft.stake_remainder,
+        ] {
+            if field.as_deref() == Some("null") {
+                *field = None;
+            }
+        }
+        Ok(draft)
+    }
+
+    pub async fn exploration_topic(
+        &self,
+        question: &str,
+        previous_question: Option<&str>,
+        model: Option<&ModelSelection>,
+    ) -> Result<Topic, String> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Selection {
+            topic: Topic,
+        }
+        let (endpoint, model) = self.select_model(model).await?;
+        let prompt =
+            json!({"question": question, "previous_question": previous_question}).to_string();
+        let schema = json!({
+            "name": "choose_exploration_topic", "strict": true,
+            "schema": {"type":"object","properties":{"topic":{"enum":[
+                "bitcoin","short_bitcoin","buy_bitcoin","reduce_exposure","profit",
+                "pool_quote","slippage","fees","staking","capabilities","help"
+            ]}},"required":["topic"],"additionalProperties":false}
+        });
+        let selection: Selection = endpoint.structured_draft(
+            &prompt, model, schema,
+            "Classify the user's current question for a read-only testnet DeFi assistant. Use the previous question only to understand a clear follow-up. Choose pool_quote only for a request for an actual quote, capabilities for what is supported, and help when no topic matches. Do not draft any transaction.",
+        ).await?;
+        Ok(selection.topic)
     }
 
     pub async fn interpret_sol(&self, request: InterpretSol) -> Result<InterpretedSol, String> {

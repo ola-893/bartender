@@ -1,33 +1,94 @@
+use crate::exploration::Topic;
+use crate::intent::{units, INPUT_DECIMALS};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Question {
-    Bitcoin,
-    Profit,
-    PoolQuote,
-    Slippage,
-    Fees,
-    Staking,
-    Help,
+pub enum OrderLane {
+    Gno,
+    Solana,
+    Ibc,
 }
 
-/// Keep questions out of the order draft, even when they name a supported asset.
-pub fn question(text: &str) -> Option<Question> {
-    let lower = text.trim().to_lowercase();
-    let words: Vec<_> = lower
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MessageRoute {
+    Explore(Topic),
+    Draft(OrderLane),
+    Clarify(OrderLane),
+    ChooseQuote,
+}
+
+pub fn route(text: &str, active: Option<OrderLane>, pending: bool) -> MessageRoute {
+    let lower = text.trim().trim_end_matches(['.', '!', '?']).to_lowercase();
+    if matches!(
+        lower.as_str(),
+        "draft this swap"
+            | "use that quote"
+            | "use this quote"
+            | "let’s do that swap"
+            | "let's do that swap"
+            | "prepara este cambio"
+            | "usa esa cotización"
+    ) {
+        return MessageRoute::ChooseQuote;
+    }
+    if pending {
+        if let Some(lane) = active {
+            let (value, _) = lower.split_once(' ').unwrap_or((&lower, ""));
+            if units(value.trim_end_matches('%'), 9).is_ok()
+                || crate::intent::valid_address(text.trim().trim_end_matches(['.', '!', '?']))
+                || (lane == OrderLane::Solana
+                    && crate::solana::address(text.trim().trim_end_matches(['.', '!', '?']))
+                        .is_ok())
+            {
+                return MessageRoute::Clarify(lane);
+            }
+        }
+    }
+    if let Some(topic) = question(text) {
+        return MessageRoute::Explore(topic);
+    }
+    let lane = if crate::ibc::is_transfer_order(text) {
+        OrderLane::Ibc
+    } else if crate::solana::mentions_sol(text) {
+        OrderLane::Solana
+    } else if lower
         .split(|c: char| !c.is_alphanumeric())
-        .filter(|word| !word.is_empty())
-        .collect();
-    let start = words.strip_prefix(&["please"]).unwrap_or(&words);
-    let request = match start {
+        .any(|word| matches!(word, "gnot" | "barter" | "swap" | "cambia" | "cambiar"))
+    {
+        OrderLane::Gno
+    } else {
+        active.unwrap_or(OrderLane::Gno)
+    };
+    if pending && active == Some(lane) && !is_order(&lower) {
+        MessageRoute::Clarify(lane)
+    } else if active.is_some() || is_order(&lower) || lane == OrderLane::Ibc {
+        MessageRoute::Draft(lane)
+    } else {
+        MessageRoute::Explore(Topic::Help)
+    }
+}
+
+fn request_words<'a>(words: &'a [&'a str]) -> &'a [&'a str] {
+    let start = words.strip_prefix(&["please"]).unwrap_or(words);
+    match start {
         ["can" | "could" | "would" | "will", "you", tail @ ..]
-        | ["i", "want", "to", tail @ ..]
+        | ["i", "want" | "need", "to", tail @ ..]
+        | ["i", "d", "like", "to", tail @ ..]
+        | ["let", "s", tail @ ..]
         | ["quiero" | "puedes" | "podrías", tail @ ..] => tail
             .strip_prefix(&["please"])
             .or_else(|| tail.strip_prefix(&["por", "favor"]))
             .unwrap_or(tail),
         _ => start,
-    };
-    if matches!(
-        request.first().copied(),
+    }
+}
+
+fn is_order(text: &str) -> bool {
+    let words: Vec<_> = text
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect();
+    matches!(
+        request_words(&words).first().copied(),
         Some(
             "swap"
                 | "barter"
@@ -43,37 +104,71 @@ pub fn question(text: &str) -> Option<Question> {
                 | "transfiere"
                 | "transferir"
         )
-    ) {
+    )
+}
+
+/// Read-only requests take precedence over transaction terms.
+pub fn question(text: &str) -> Option<Topic> {
+    let lower = text.trim().to_lowercase();
+    let words: Vec<_> = lower
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect();
+    let mentions = |terms: &[&str]| terms.iter().any(|term| words.contains(term));
+    let bitcoin = mentions(&["bitcoin", "btc", "wbtc"]);
+    if bitcoin && mentions(&["short", "shorting", "corto"])
+        || lower.contains("profit from a further drop")
+        || lower.contains("profit from more downside")
+    {
+        return Some(Topic::ShortBitcoin);
+    }
+    if bitcoin && mentions(&["buy", "comprar"]) || lower.contains("buy the dip") {
+        return Some(Topic::BuyBitcoin);
+    }
+    if lower.contains("reduce exposure") || lower.contains("reduce my exposure") {
+        return Some(Topic::ReduceExposure);
+    }
+    if is_order(&lower) && !bitcoin {
         return None;
     }
     let is_question = lower.contains('?')
+        || bitcoin
         || matches!(
-            start,
+            words.as_slice(),
             [
                 "what" | "why" | "how" | "explain" | "qué" | "cómo" | "cuál" | "explica",
                 ..
             ] | ["can" | "could" | "should", "i", ..]
                 | ["tell", "me", ..]
                 | ["show", "me", ..]
+                | ["quote" | "cotiza", ..]
                 | ["keg", "price"]
                 | ["fees" | "slippage" | "staking" | "comisiones" | "deslizamiento"]
         );
     if !is_question {
         return None;
     }
-    let mentions = |terms: &[&str]| terms.iter().any(|term| words.contains(term));
-    Some(if mentions(&["bitcoin", "btc"]) {
-        Question::Bitcoin
+    Some(if bitcoin {
+        Topic::Bitcoin
     } else if mentions(&["slippage", "deslizamiento"]) || lower.contains("price impact") {
-        Question::Slippage
+        Topic::Slippage
     } else if mentions(&["fee", "fees", "commission", "comisión", "comisiones", "gas"]) {
-        Question::Fees
+        Topic::Fees
     } else if mentions(&["stake", "staking", "unstake", "unstaking", "xgns"]) {
-        Question::Staking
+        Topic::Staking
     } else if mentions(&["quote", "cotización", "price", "precio"])
-        && mentions(&["pool", "gnoswap", "keg", "barril", "gnot", "gns"])
+        || (mentions(&["gnot"]) && mentions(&["get", "receive", "recibiría"]))
     {
-        Question::PoolQuote
+        Topic::PoolQuote
+    } else if mentions(&[
+        "supported",
+        "supports",
+        "assets",
+        "capabilities",
+        "admite",
+        "activos",
+    ]) {
+        Topic::Capabilities
     } else if mentions(&[
         "profit",
         "profitable",
@@ -82,10 +177,91 @@ pub fn question(text: &str) -> Option<Question> {
         "ganancias",
         "beneficio",
     ]) {
-        Question::Profit
+        Topic::Profit
     } else {
-        Question::Help
+        Topic::Help
     })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QuoteInput {
+    Amount(u64),
+    UnsupportedPair,
+    InvalidAmount,
+}
+
+pub fn quote_input(text: &str, output: &str) -> QuoteInput {
+    let text = text
+        .to_lowercase()
+        .replace("→", " to ")
+        .replace("->", " to ");
+    let output = output.to_lowercase();
+    let words: Vec<_> = text
+        .split_whitespace()
+        .map(|word| {
+            word.trim_matches(['¿', '?', '!', ',', '(', ')', '"', '“', '”', ':', '$'])
+                .trim_end_matches('.')
+        })
+        .collect();
+    let same_output = |word: &str| word == output;
+    let named_other_asset = words.iter().any(|word| {
+        matches!(
+            *word,
+            "sol"
+                | "solana"
+                | "btc"
+                | "bitcoin"
+                | "eth"
+                | "ethereum"
+                | "usdc"
+                | "usdt"
+                | "atone"
+                | "atomone"
+        )
+    });
+    let wrong_direction = words.windows(3).any(|parts| {
+        (parts[0] == "gnot"
+            && matches!(parts[1], "to" | "for" | "into" | "por")
+            && !same_output(parts[2])
+            && !output.starts_with(&format!("{} ", parts[2])))
+            || (parts[2] == "gnot" && matches!(parts[1], "to" | "into" | "por"))
+            || (same_output(parts[2])
+                && matches!(parts[1], "to" | "for" | "into" | "por")
+                && !matches!(
+                    parts[0],
+                    "gnot" | "quote" | "price" | "cotización" | "precio"
+                ))
+    });
+    let shorthand_asset = matches!(words.as_slice(), ["quote" | "cotiza", asset]
+        if !matches!(*asset, "gnot" | "gnoswap" | "pool"));
+    let explicit_other_pair = words.windows(4).any(|parts| {
+        matches!(parts[0], "quote" | "cotiza")
+            && matches!(parts[2], "to" | "for" | "into" | "por")
+            && parts[1] != "gnot"
+    });
+    if named_other_asset || wrong_direction || shorthand_asset || explicit_other_pair {
+        return QuoteInput::UnsupportedPair;
+    }
+    let amounts: Vec<_> = words
+        .windows(2)
+        .filter(|parts| {
+            parts[1] == "gnot" || matches!(parts[1], "test" | "testnet") && words.contains(&"gnot")
+        })
+        .filter(|parts| {
+            parts[0].starts_with(|c: char| c.is_ascii_digit() || matches!(c, '-' | '.'))
+        })
+        .map(|parts| units(parts[0], INPUT_DECIMALS))
+        .collect();
+    match amounts.as_slice() {
+        [Ok(amount)] if (1..=i64::MAX as u64).contains(amount) => QuoteInput::Amount(*amount),
+        [] if !words
+            .iter()
+            .any(|word| word.starts_with(|c: char| c.is_ascii_digit())) =>
+        {
+            QuoteInput::Amount(1_000_000)
+        }
+        _ => QuoteInput::InvalidAmount,
+    }
 }
 
 #[cfg(test)]
@@ -96,19 +272,16 @@ mod tests {
     fn advisory_questions_do_not_become_orders() {
         assert_eq!(
             question("since bitcoin is falling presently....... are there anyway i can capitalize on this and make profit by performing defi activities on Gno.land ??"),
-            Some(Question::Bitcoin)
+            Some(Topic::Bitcoin)
         );
-        assert_eq!(
-            question("Is Solana a way to profit?"),
-            Some(Question::Profit)
-        );
+        assert_eq!(question("Is Solana a way to profit?"), Some(Topic::Profit));
         assert_eq!(
             question("¿Cuál es la cotización de GnoSwap?"),
-            Some(Question::PoolQuote)
+            Some(Topic::PoolQuote)
         );
-        assert_eq!(question("What about fees?"), Some(Question::Fees));
-        assert_eq!(question("How does staking work"), Some(Question::Staking));
-        assert_eq!(question("What is slippage?"), Some(Question::Slippage));
+        assert_eq!(question("What about fees?"), Some(Topic::Fees));
+        assert_eq!(question("How does staking work"), Some(Topic::Staking));
+        assert_eq!(question("What is slippage?"), Some(Topic::Slippage));
     }
 
     #[test]
@@ -123,5 +296,65 @@ mod tests {
         ] {
             assert_eq!(question(message), None, "{message}");
         }
+    }
+
+    #[test]
+    fn exploration_does_not_consume_a_pending_clarification() {
+        assert_eq!(
+            route("Short BTC on Gno", Some(OrderLane::Gno), true),
+            MessageRoute::Explore(Topic::ShortBitcoin)
+        );
+        assert_eq!(
+            route("What fees apply?", Some(OrderLane::Solana), true),
+            MessageRoute::Explore(Topic::Fees)
+        );
+        assert_eq!(
+            route("0.4 GNS?", Some(OrderLane::Gno), true),
+            MessageRoute::Clarify(OrderLane::Gno)
+        );
+        assert_eq!(
+            route(
+                "I’d like to swap 0.1 GNOT for GNS.",
+                Some(OrderLane::Solana),
+                false
+            ),
+            MessageRoute::Draft(OrderLane::Gno)
+        );
+        assert_eq!(
+            route("Use that quote", None, false),
+            MessageRoute::ChooseQuote
+        );
+    }
+
+    #[test]
+    fn quote_requests_check_pair_direction_and_exact_amount() {
+        assert_eq!(
+            quote_input("Quote 0.1 test GNOT for GNS", "GNS"),
+            QuoteInput::Amount(100_000)
+        );
+        assert_eq!(
+            quote_input("Quote -0.1 GNOT for GNS", "GNS"),
+            QuoteInput::InvalidAmount
+        );
+        assert_eq!(
+            quote_input("Quote GNS to GNOT", "GNS"),
+            QuoteInput::UnsupportedPair
+        );
+        assert_eq!(
+            quote_input("Quote 0.1 GNOT for WETH", "GNS"),
+            QuoteInput::UnsupportedPair
+        );
+        assert_eq!(
+            quote_input("Quote BTC for GNS", "GNS"),
+            QuoteInput::UnsupportedPair
+        );
+        assert_eq!(
+            quote_input("Quote DOGE for DAI", "GNS"),
+            QuoteInput::UnsupportedPair
+        );
+        assert_eq!(
+            quote_input("Quote 0.0000001 GNOT", "GNS"),
+            QuoteInput::InvalidAmount
+        );
     }
 }

@@ -104,6 +104,7 @@ job!(
     (u64, String),
     (u64, String, Result<WalletBalances, String>)
 );
+mod exploration;
 mod ibc;
 
 mod solana;
@@ -213,30 +214,20 @@ fn prepare(state: &mut AppState, ctx: &mut ReducerContext<AppState>) {
     if !matches!(state.stage, Stage::Draft) || state.connecting || state.solana.connecting {
         return;
     }
-    let is_remainder = state.market.as_ref().is_some_and(|market| {
-        market.chain == crate::intent::ONYX && asks_about_remainder(&state.text)
-    });
-    if !is_remainder {
-        if let Some(question) = crate::questions::question(&state.text) {
-            conversation::ask(state, question, ctx);
-            return;
-        }
-    }
-    if crate::ibc::is_transfer_order(&state.text) {
-        ibc::open_from_order(state);
-        return;
-    }
-    if state.solana.in_conversation || crate::solana::mentions_sol(&state.text) {
-        solana::prepare_order(state, ctx);
-        return;
-    }
-    let Some(market) = &state.market else { return };
+    use crate::questions::{route, MessageRoute, OrderLane};
+
     if state.text.trim().is_empty() {
-        if state.pending_quote.is_some() {
+        if state.solana.in_conversation {
+            solana::prepare_order(state, ctx);
+        } else if state.pending_quote.is_some() {
             quote_order(state, ctx);
         }
         return;
     }
+
+    let is_remainder = state.market.as_ref().is_some_and(|market| {
+        market.chain == crate::intent::ONYX && asks_about_remainder(&state.text)
+    });
     if is_remainder {
         state.remainder_requested = true;
         let question = state.text.trim().to_ascii_lowercase();
@@ -250,15 +241,77 @@ fn prepare(state: &mut AppState, ctx: &mut ReducerContext<AppState>) {
             }
             return;
         }
+        draft_gno(state, ctx, false);
+        return;
     }
-    let turn = OrderTurn::new(
-        state.text.trim().to_owned(),
-        state
-            .conversation
-            .iter()
-            .rfind(|turn| turn.evidence.is_some()),
-        market,
-    );
+
+    let last_order = state
+        .conversation
+        .iter()
+        .rfind(|turn| turn.evidence.is_some());
+    let lane = if state.solana.in_conversation {
+        Some(OrderLane::Solana)
+    } else {
+        last_order.map(|_| OrderLane::Gno)
+    };
+    let pending = last_order.is_some_and(|turn| {
+        turn.response
+            .as_ref()
+            .is_some_and(|problem| problem.field.is_some())
+            || matches!(
+                turn.solana_question,
+                Some(crate::solana::Clarify::Amount | crate::solana::Clarify::Recipient)
+            )
+    });
+    match route(&state.text, lane, pending) {
+        MessageRoute::Explore(topic) => exploration::ask(state, topic, ctx),
+        MessageRoute::ChooseQuote => {
+            exploration::choose_swap(state, exploration::ChooseExploredSwap, ctx)
+        }
+        MessageRoute::Draft(OrderLane::Ibc) | MessageRoute::Clarify(OrderLane::Ibc) => {
+            ibc::open_from_order(state)
+        }
+        MessageRoute::Draft(OrderLane::Solana) | MessageRoute::Clarify(OrderLane::Solana) => {
+            if lane != Some(OrderLane::Solana) {
+                retire_order(state);
+            }
+            solana::prepare_order(state, ctx);
+        }
+        route => {
+            if lane == Some(OrderLane::Solana) {
+                retire_order(state);
+            }
+            draft_gno(
+                state,
+                ctx,
+                matches!(route, MessageRoute::Clarify(OrderLane::Gno)),
+            );
+        }
+    }
+}
+
+fn retire_order(state: &mut AppState) {
+    for turn in &mut state.conversation {
+        turn.evidence = None;
+    }
+    state.solana.reset_order();
+    state.pending_quote = None;
+    state.quote_after_connect = false;
+    state.remainder_requested = false;
+    state.stake_after_connect = None;
+}
+
+fn draft_gno(state: &mut AppState, ctx: &mut ReducerContext<AppState>, clarification: bool) {
+    let Some(market) = &state.market else { return };
+    let previous = clarification
+        .then(|| {
+            state
+                .conversation
+                .iter()
+                .rfind(|turn| turn.evidence.is_some())
+        })
+        .flatten();
+    let turn = OrderTurn::new(state.text.trim().to_owned(), previous, market);
     let text = state
         .conversation
         .iter()
@@ -635,6 +688,9 @@ pub fn run() -> Result<(), wasm_bindgen::JsValue> {
                 |entry, _| async move { history::save(&entry) },
             );
             jobs.register_job(KEG, |(), _| async { get("/api/keg").await });
+            jobs.register_job(exploration::EXPLORE, |request, _| async move {
+                post("/api/explore", &request).await
+            });
             jobs.register_job(BALANCES, |(request, address), _| async move {
                 let result = get(&format!("/api/cellar?address={address}")).await;
                 Ok((request, address, result))

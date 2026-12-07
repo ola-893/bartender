@@ -81,8 +81,14 @@ impl SwapPack {
     }
 
     pub async fn keg(&self) -> Result<KegQuote, String> {
+        self.pool_quote(1_000_000).await
+    }
+
+    pub async fn pool_quote(&self, input: u64) -> Result<KegQuote, String> {
+        if !(1..=i64::MAX as u64).contains(&input) {
+            return Err("Enter a positive GNOT amount within the chain's limits.".into());
+        }
         self.rpc.require_chain().await?;
-        let input = 1_000_000;
         Ok(KegQuote {
             chain: self.market.chain.clone(),
             input,

@@ -10,3 +10,4 @@ pub use inference::Inference;
 pub use pack::SwapPack;
 pub use rpc::ChainRpc;
 pub use solana::SolanaPack;
+pub mod exploration;

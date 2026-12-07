@@ -4,6 +4,12 @@ Bartender turns a plain-English request into a reviewed testnet transaction. On 
 
 The pack supports native test GNOT into GNS on Onyx. The local simulation calls the output **Token X** and runs a deterministic liquidity fixture. It uses the same Bartender realm, wallet message format, and limits as the Onyx configuration.
 
+## Explore before ordering
+
+In **Order**, ask what you can do if Bitcoin is falling, whether Bartender can short BTC, or what assets and actions are available. Bartender explains its configured testnet capabilities and treats a BTC price move as conditional because it has no BTC price feed.
+
+Try “Quote 0.1 GNOT for GNS.” Bartender reads the GnoSwap pool without a wallet. Choose **Draft this swap** or reply “Use that quote” to carry the pair and input amount into an order. Supply the split, recipient, and minimum output. The order uses a fresh quote for review. An exploratory question during drafting leaves the pending terms in the conversation.
+
 ## Send SOL on Devnet
 
 1. Start Ollama, pull `qwen2.5:1.5b`, and build and run Bartender using the commands below. The default Solana endpoint is the official Devnet RPC. Set `BARTENDER_SOLANA_RPC` to a different HTTPS Devnet RPC if needed. Bartender checks the cluster genesis hash before review, signing, submission, and confirmation. [Solana public RPC endpoints](https://solana.com/developers/docs/references/clusters)
