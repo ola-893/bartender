@@ -15,6 +15,9 @@ impl From<OrderPanel> for Widget {
         let (ctx, view) = fission::build::current::<AppState>();
         let state = view.state();
         let theme = &view.env().theme.tokens;
+        if state.ibc.visible {
+            return super::ibc::TransferPanel.into();
+        }
         let body: Widget = match &state.stage {
             Stage::Draft => Widget::from(IntentForm),
             Stage::Interpreting => progress("interpreting"),

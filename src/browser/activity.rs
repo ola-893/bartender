@@ -45,7 +45,7 @@ impl From<Chalkboard> for Widget {
             })
             .take(50)
             .collect();
-        if entries.is_empty() && state.solana.entries.is_empty() {
+        if entries.is_empty() && state.solana.entries.is_empty() && state.ibc.entries.is_empty() {
             children.push(
                 Text::new(tr("ledger_empty"))
                     .size(theme.typography.body_medium_size)
@@ -65,6 +65,7 @@ impl From<Chalkboard> for Widget {
             }
         }
         children.push(super::solana_ui::SolLedger.into());
+        children.extend(super::ibc::chalkboard(&state.ibc));
         Container::new(Column {
             gap: Some(theme.spacing.m),
             children,

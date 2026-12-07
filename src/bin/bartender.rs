@@ -11,8 +11,9 @@ mod server {
         Json, Router,
     };
     use bartender::{
+        ibc::{TrackRequest, TransferRequest},
         intent::{ConfirmRequest, QuoteRequest},
-        local::{Inference, SolanaPack, SwapPack},
+        local::{IbcPack, Inference, SolanaPack, SwapPack},
         models::InferenceRequest,
         remainder::{RemainderRequest, StakeOnlyRequest},
         solana::{InterpretSol, Pending, PrepareRequest, Review as SolReview, SubmitRequest},
@@ -28,6 +29,7 @@ mod server {
         inference: Inference,
         pack: SwapPack,
         solana: SolanaPack,
+        ibc: Option<IbcPack>,
         origin: String,
     }
 
@@ -43,6 +45,7 @@ mod server {
             )?,
             pack: SwapPack::from_env()?,
             solana: SolanaPack::from_env()?,
+            ibc: IbcPack::from_env()?,
             origin,
         };
         let directory = PathBuf::from(read("BARTENDER_WEB_DIR", "platforms/web"));
@@ -64,6 +67,9 @@ mod server {
             .route("/api/solana/check", post(sol_check))
             .route("/api/solana/submit", post(sol_submit))
             .route("/api/solana/status", post(sol_status))
+            .route("/api/ibc/route", get(ibc_route))
+            .route("/api/ibc/review", post(ibc_review))
+            .route("/api/ibc/track", post(ibc_track))
             .layer(DefaultBodyLimit::max(16_384))
             .nest_service("/assets", ServeDir::new("assets"))
             .fallback_service(ServeDir::new(directory))
@@ -79,6 +85,47 @@ mod server {
 
     fn read(name: &str, default: &str) -> String {
         std::env::var(name).unwrap_or_else(|_| default.to_owned())
+    }
+
+    async fn ibc_route(State(app): State<App>, headers: HeaderMap) -> impl IntoResponse {
+        if let Err(error) = same_host(&app, &headers, false) {
+            return error.into_response();
+        }
+        Json(app.ibc.as_ref().map(IbcPack::route)).into_response()
+    }
+
+    async fn ibc_review(
+        State(app): State<App>,
+        headers: HeaderMap,
+        Json(request): Json<TransferRequest>,
+    ) -> impl IntoResponse {
+        if let Err(error) = same_host(&app, &headers, true) {
+            return error.into_response();
+        }
+        let Some(ibc) = app.ibc else {
+            return invalid("No verified IBC testnet route is configured.".into());
+        };
+        match ibc.review(request).await {
+            Ok(review) => Json(review).into_response(),
+            Err(error) => invalid(error),
+        }
+    }
+
+    async fn ibc_track(
+        State(app): State<App>,
+        headers: HeaderMap,
+        Json(request): Json<TrackRequest>,
+    ) -> impl IntoResponse {
+        if let Err(error) = same_host(&app, &headers, true) {
+            return error.into_response();
+        }
+        let Some(ibc) = app.ibc else {
+            return invalid("No IBC testnet route is configured for tracking.".into());
+        };
+        match ibc.track(request).await {
+            Ok(tracking) => Json(tracking).into_response(),
+            Err(error) => invalid(error),
+        }
     }
 
     async fn market(State(app): State<App>, headers: HeaderMap) -> impl IntoResponse {

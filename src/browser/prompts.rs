@@ -48,6 +48,15 @@ impl From<StarterPrompts> for Widget {
                 ),
             ));
         }
+        if state.ibc.route.is_some() {
+            children.push(chip(
+                "ibc_title",
+                ctx.bind(
+                    ChoosePrompt(translated(view.env(), "ibc_example")),
+                    reduce!(choose_prompt),
+                ),
+            ));
+        }
         children.extend(widgets![
             super::cellar::Keg,
             chip("prompt_stashes", ctx.bind(Go(Page::Cellar), reduce!(go))),

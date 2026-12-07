@@ -60,6 +60,7 @@ pub struct AppState {
     connecting: bool,
     checking: bool,
     history: Vec<history::Entry>,
+    ibc: ibc::Transfers,
     history_error: Option<String>,
     filter: LedgerFilter,
     expanded_receipt: Option<String>,
@@ -103,6 +104,7 @@ job!(
     (u64, String),
     (u64, String, Result<WalletBalances, String>)
 );
+mod ibc;
 
 mod solana;
 
@@ -114,6 +116,7 @@ fn started(state: &mut AppState, ctx: &mut ReducerContext<AppState>) {
         .on_err(MarketFailed.into());
     model_picker::load_models(state, ctx);
     solana::startup(ctx);
+    ibc::start(ctx);
     ctx.effects
         .app(LOAD_HISTORY, ())
         .on_ok(tavern::HistoryLoaded.into())
@@ -208,6 +211,10 @@ fn edit_intent(state: &mut AppState, ctx: &mut ReducerContext<AppState>) {
 #[fission_reducer(Prepare)]
 fn prepare(state: &mut AppState, ctx: &mut ReducerContext<AppState>) {
     if !matches!(state.stage, Stage::Draft) || state.connecting || state.solana.connecting {
+        return;
+    }
+    if crate::ibc::is_transfer_order(&state.text) {
+        ibc::open_from_order(state);
         return;
     }
     if state.solana.in_conversation || crate::solana::mentions_sol(&state.text) {
@@ -652,6 +659,19 @@ pub fn run() -> Result<(), wasm_bindgen::JsValue> {
             jobs.register_job(solana::SOL_TRACK, |records, _| solana::track(records));
             jobs.register_job(solana::SOL_TICK, |(), _| solana::delay());
             jobs.register_job(solana::SOL_BALANCE, |owner, _| solana::read_balance(owner));
+            jobs.register_job(ibc::INIT, |(), _| ibc::initialize());
+            jobs.register_job(ibc::IBC_WALLET, |(), _| wallet::connect());
+            jobs.register_job(ibc::REVIEW, |request, _| async move {
+                post("/api/ibc/review", &request).await
+            });
+            jobs.register_job(ibc::IBC_SIGN, |review, _| ibc::sign(review));
+            jobs.register_job(
+                ibc::IBC_EXPORT,
+                |review, _| async move { ibc::export(review) },
+            );
+            jobs.register_job(ibc::RECORD, |entry, _| async move { ibc::record(entry) });
+            jobs.register_job(ibc::TRACK, |input, _| ibc::track(input));
+            jobs.register_job(ibc::TICK, |(), _| ibc::pause());
         })
         .run()
         .map_err(|error| wasm_bindgen::JsValue::from_str(&error.to_string()))

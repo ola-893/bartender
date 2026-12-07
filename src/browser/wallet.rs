@@ -75,14 +75,29 @@ async fn account() -> Result<Account, String> {
 }
 
 pub async fn sign(terms: Terms) -> Result<Option<String>, String> {
+    sign_message(
+        &terms.signer,
+        &terms.chain,
+        terms.expires_at,
+        terms.wallet_message(),
+    )
+    .await
+}
+
+pub async fn sign_message(
+    signer: &str,
+    chain: &str,
+    expires: u64,
+    message: Value,
+) -> Result<Option<String>, String> {
     let current = account().await?;
-    if current.address != terms.signer || current.chain != terms.chain {
+    if current.address != signer || current.chain != chain {
         return Err("Adena account or network changed after the quote. Switch it back or request a new quote.".into());
     }
-    if super::now() >= terms.expires_at {
+    if super::now() >= expires {
         return Err("This review expired. Request a fresh quote.".into());
     }
-    let payload = JSON::parse(&terms.wallet_message().to_string())
+    let payload = JSON::parse(&message.to_string())
         .map_err(|_| "The wallet request could not be encoded.")?;
     let data = call("DoContract", Some(payload)).await?;
     let hash = data
@@ -100,11 +115,17 @@ pub async fn sign(terms: Terms) -> Result<Option<String>, String> {
 }
 
 pub fn export(review: crate::intent::Review) -> Result<(), String> {
+    download(
+        review.unsigned_amino(),
+        &format!("bartender-{}.json", review.terms.nonce),
+    )
+}
+
+pub fn download(tx: Value, name: &str) -> Result<(), String> {
     let failed = || {
         "Could not download the reviewed transaction. Check browser download permissions."
             .to_owned()
     };
-    let tx = review.unsigned_amino();
     let json = serde_json::to_string_pretty(&tx).map_err(|_| failed())?;
     let uri = format!(
         "data:application/json;charset=utf-8,{}",
@@ -119,7 +140,7 @@ pub fn export(review: crate::intent::Review) -> Result<(), String> {
         .dyn_into::<web_sys::HtmlAnchorElement>()
         .map_err(|_| failed())?;
     link.set_href(&uri);
-    link.set_download(&format!("bartender-{}.json", review.terms.nonce));
+    link.set_download(name);
     link.click();
     Ok(())
 }

@@ -112,7 +112,11 @@ impl ChainRpc {
         String::from_utf8(bytes).map_err(|_| "RPC returned invalid text.".into())
     }
 
-    async fn get(&self, endpoint: &str, params: &[(&str, &str)]) -> Result<Value, String> {
+    pub(super) async fn get(
+        &self,
+        endpoint: &str,
+        params: &[(&str, &str)],
+    ) -> Result<Value, String> {
         let url = self
             .origin
             .join(endpoint)
@@ -136,6 +140,13 @@ impl ChainRpc {
             .map_err(|_| format!("Gno RPC returned HTTP {status} without JSON."))?;
         if let Some(result) = value.get_mut("result").filter(|result| !result.is_null()) {
             return Ok(result.take());
+        }
+        if endpoint == "tx"
+            && value["error"]["data"].as_str().is_some_and(|data| {
+                data.contains("not found") || data.contains("Could not find tx result")
+            })
+        {
+            return Err("Transaction not found.".into());
         }
         Err(format!("Gno RPC rejected the request (HTTP {status})."))
     }

@@ -26,7 +26,16 @@ Local Ollama (`qwen2.5:1.5b`) interpreted “Send 0.01 devnet SOL to DV5Xn6zvenu
 
 Bartender sets a zero compute-unit price for this Devnet order so Phantom preserves the reviewed fee. The signer, recipient, amount, and fee in the finalized transaction matched the review.
 
-Native network configuration lives in [src/networks.rs](src/networks.rs). This release enables native orders on Onyx and Devnet. Bridge routes have their own configuration and are outside this release.
+Native network configuration lives in [src/networks.rs](src/networks.rs).
+
+## Send GNOT to AtomOne
+
+Bartender also supports a test GNOT send from Gno to AtomOne when an IBC v2
+route is configured. Set `BARTENDER_IBC_ROUTE=config/ibc-devnet.json` to
+use the controlled `dev` ↔ `ibctest-1` pair after starting both chains
+and the relayer. See the [devnet proof and setup](docs/ibc-devnet-proof.md)
+for the restart, voucher credit, and refund transactions. The public
+`onyx-1` ↔ `atomone-testnet-1` route awaits deployment and registration.
 
 ## Try the complete flow locally
 

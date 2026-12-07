@@ -44,6 +44,7 @@ impl From<BartenderScreen> for Widget {
         ctx.register::<KegFailed, _>(reduce!(keg_failed));
         ctx.register::<BalancesLoaded, _>(reduce!(balances_loaded));
         super::solana::register(&ctx);
+        super::ibc::register_reducers(&ctx);
 
         let theme = &view.env().theme.tokens;
         let (width, height) = viewport();
@@ -70,6 +71,7 @@ impl From<BartenderScreen> for Widget {
         };
         let landing = page == Page::Order
             && view.state().conversation.is_empty()
+            && !view.state().ibc.visible
             && matches!(view.state().stage, Stage::Draft);
         let routes = Router::<AppState>::new()
             .with_path(view.env().current_route.pathname.clone())
@@ -240,7 +242,9 @@ impl From<OrderPage> for Widget {
         let theme = &view.env().theme.tokens;
         let state = view.state();
         let mut children = Vec::new();
-        let landing = state.conversation.is_empty() && matches!(state.stage, Stage::Draft);
+        let landing = !state.ibc.visible
+            && state.conversation.is_empty()
+            && matches!(state.stage, Stage::Draft);
         if landing {
             let network = match state.market.as_ref() {
                 Some(market) if market.chain == LOCAL => "local",

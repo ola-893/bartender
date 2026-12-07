@@ -1,0 +1,17 @@
+{
+  "route": {
+    "source_chain": "dev",
+    "destination_chain": "ibctest-1",
+    "source_client": "07-tendermint-1",
+    "destination_client": "10-gno-0",
+    "core_realm": "gno.land/r/aib/ibc/core",
+    "transfer_realm": "gno.land/r/aib/ibc/apps/transfer"
+  },
+  "gno_rpc": "http://127.0.0.1:46657",
+  "atomone_rpc": "http://127.0.0.1:56657",
+  "atomone_rest": "http://127.0.0.1:3317",
+  "gno_indexer": "http://127.0.0.1:8546/graphql/query",
+  "fee_ugnot": 1000000,
+  "gas_wanted": 90000000,
+  "max_deposit_ugnot": 20000000
+}
