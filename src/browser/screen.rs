@@ -510,7 +510,7 @@ impl From<ReviewPanel> for Widget {
                 },
                 rule(),
                 terms_grid(
-                    TermLine("network", terms.chain),
+                    TermLine("network", review_network(view.env(), terms.chain)),
                     TermLine(
                         "pool",
                         format!("{}%", human_units(u64::from(terms.fee_tier), 4)),
@@ -600,7 +600,7 @@ impl From<StakeOnlyReview> for Widget {
                 TermLine("stake_amount", format!("{amount} GNS → {amount} xGNS")),
                 TermLine("signer", terms.signer),
                 TermLine("stake_destination", crate::plan::STAKER.into()),
-                TermLine("network", terms.chain),
+                TermLine("network", review_network(view.env(), terms.chain)),
                 TermLine(
                     "fee",
                     format!(
@@ -695,6 +695,14 @@ pub(super) fn tr(key: &str) -> TextContent {
 
 pub(super) fn translated(env: &Env, key: &str) -> String {
     env.i18n.get(&env.locale, key).unwrap_or(key).to_owned()
+}
+
+fn review_network(env: &Env, chain: String) -> String {
+    if chain == crate::intent::ONYX {
+        format!("{} ({chain})", translated(env, "gno_onyx_title"))
+    } else {
+        chain
+    }
 }
 
 pub(super) fn action(

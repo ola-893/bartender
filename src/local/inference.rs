@@ -1,5 +1,6 @@
-use crate::exploration::Topic;
+use crate::exploration::{Capabilities, Topic};
 use crate::intent::Draft;
+use crate::market_data::{MarketGoal, MarketReference};
 use crate::models::{ModelCatalog, ModelSelection, ModelSource};
 use crate::solana::{self, InterpretSol, InterpretedSol, ModelDraft};
 use reqwest::{Client, StatusCode, Url};
@@ -164,7 +165,7 @@ impl Inference {
         let schema = json!({
             "name": "choose_exploration_topic", "strict": true,
             "schema": {"type":"object","properties":{"topic":{"enum":[
-                "bitcoin","short_bitcoin","buy_bitcoin","reduce_exposure","profit",
+                "bitcoin","market_reference","short_bitcoin","buy_bitcoin","reduce_exposure","profit",
                 "pool_quote","slippage","fees","staking","capabilities","help"
             ]}},"required":["topic"],"additionalProperties":false}
         });
@@ -173,6 +174,38 @@ impl Inference {
             "Classify the user's current question for a read-only testnet DeFi assistant. Use the previous question only to understand a clear follow-up. Choose pool_quote only for a request for an actual quote, capabilities for what is supported, and help when no topic matches. Do not draft any transaction.",
         ).await?;
         Ok(selection.topic)
+    }
+
+    pub async fn market_goal(
+        &self,
+        question: &str,
+        references: &[MarketReference],
+        capabilities: &Capabilities,
+        model: Option<&ModelSelection>,
+    ) -> Result<MarketGoal, String> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Selection {
+            goal: MarketGoal,
+        }
+        let (endpoint, model) = self.select_model(model).await?;
+        let prompt = json!({
+            "question": question,
+            "market_references": references,
+            "testnet_capabilities": capabilities,
+        })
+        .to_string();
+        let schema = json!({
+            "name": "interpret_market_goal", "strict": true,
+            "schema": {"type":"object","properties":{"goal":{"enum":[
+                "further_drop","buy_dip","reduce_exposure","compare","unclear"
+            ]}},"required":["goal"],"additionalProperties":false}
+        });
+        let selection: Selection = endpoint.structured_draft(
+            &prompt, model, schema,
+            "Identify the user's goal from their question and the structured market context. A general request to capitalize is unclear unless the user picks a direction. Choose compare for a request for a price or comparison. The market references are read-only and USD; the capabilities are testnet actions. A price change never implies an executable action, future prices, or how another token will move. Return only the requested goal enum."
+        ).await?;
+        Ok(selection.goal)
     }
 
     pub async fn interpret_sol(&self, request: InterpretSol) -> Result<InterpretedSol, String> {

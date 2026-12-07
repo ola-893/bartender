@@ -3,6 +3,7 @@
 pub mod exploration;
 pub mod ibc;
 pub mod intent;
+pub mod market_data;
 pub mod models;
 pub mod networks;
 pub mod plan;

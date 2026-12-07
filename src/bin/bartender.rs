@@ -14,7 +14,7 @@ mod server {
         exploration::ExploreRequest,
         ibc::{TrackRequest, TransferRequest},
         intent::{ConfirmRequest, QuoteRequest},
-        local::{IbcPack, Inference, SolanaPack, SwapPack},
+        local::{market_data::Kraken, IbcPack, Inference, SolanaPack, SwapPack},
         models::InferenceRequest,
         remainder::{RemainderRequest, StakeOnlyRequest},
         solana::{InterpretSol, Pending, PrepareRequest, Review as SolReview, SubmitRequest},
@@ -29,6 +29,7 @@ mod server {
     struct App {
         inference: Inference,
         pack: SwapPack,
+        kraken: Kraken,
         solana: SolanaPack,
         ibc: Option<IbcPack>,
         origin: String,
@@ -45,6 +46,7 @@ mod server {
                 read("BARTENDER_MODEL", "qwen2.5:1.5b"),
             )?,
             pack: SwapPack::from_env()?,
+            kraken: Kraken::new()?,
             solana: SolanaPack::from_env()?,
             ibc: IbcPack::from_env()?,
             origin,
@@ -181,7 +183,10 @@ mod server {
         if let Err(error) = same_host(&app, &headers, true) {
             return error.into_response();
         }
-        sol_result(bartender::local::exploration::explore(&app.pack, &app.inference, input).await)
+        sol_result(
+            bartender::local::exploration::explore(&app.pack, &app.inference, &app.kraken, input)
+                .await,
+        )
     }
 
     async fn interpret(

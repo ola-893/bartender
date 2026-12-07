@@ -1,12 +1,14 @@
 use serde::{Deserialize, Serialize};
 
 use crate::intent::KegQuote;
+use crate::market_data::{MarketGoal, MarketReference};
 use crate::models::ModelSelection;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Topic {
     Bitcoin,
+    MarketReference,
     ShortBitcoin,
     BuyBitcoin,
     ReduceExposure,
@@ -53,4 +55,6 @@ pub struct ExploreAnswer {
     pub pool: Option<PoolLookup>,
     pub model_unavailable: bool,
     pub solana_context: bool,
+    pub market_references: Vec<MarketReference>,
+    pub market_goal: Option<MarketGoal>,
 }

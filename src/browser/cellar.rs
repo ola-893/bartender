@@ -156,10 +156,18 @@ impl From<Keg> for Widget {
         match (&state.keg, &state.market) {
             (Read::Ready(quote), Some(market)) => children.push(
                 Text::new(format!(
-                    "{} GNOT ≈ {} {}",
+                    "{} GNOT ≈ {} {} · {}",
                     human_units(quote.input, INPUT_DECIMALS),
                     human_units(quote.output, market.decimals),
-                    market.symbol
+                    market.symbol,
+                    super::screen::translated(
+                        view.env(),
+                        if quote.chain == crate::intent::ONYX {
+                            "gno_onyx_title"
+                        } else {
+                            "gno_local_title"
+                        }
+                    )
                 ))
                 .size(theme.typography.font_size_sm)
                 .color(theme.colors.text_primary)

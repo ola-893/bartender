@@ -6,7 +6,9 @@ The pack supports native test GNOT into GNS on Onyx. The local simulation calls 
 
 ## Explore before ordering
 
-In **Order**, ask what you can do if Bitcoin is falling, whether Bartender can short BTC, or what assets and actions are available. Bartender explains its configured testnet capabilities and treats a BTC price move as conditional because it has no BTC price feed.
+In **Order**, ask what you can do if Bitcoin is falling, whether Bartender can short BTC, or what assets and actions are available. Market references use Kraken’s public [Ticker](https://docs.kraken.com/api-reference/market-data/get-ticker-information) and [OHLC](https://docs.kraken.com/api-reference/market-data/get-ohlc-data) endpoints for BTC/USD, ETH/USD, and SOL/USD. No Kraken or hosted model key is required.
+
+Bartender compares Kraken’s last traded price with the latest completed candle close at or before the requested cutoff. It uses a rolling 24-hour window by default and supports explicit rolling windows from 1 minute to 365 days. The answer shows the window, UTC observation time, and candle interval. If Kraken reports no trade in the most recent three minutes, or the lookup fails, Bartender reports that it cannot verify the move. The selected model gets structured reference data and testnet capabilities. GnoSwap supplies Onyx execution quotes separately.
 
 Try “Quote 0.1 GNOT for GNS.” Bartender reads the GnoSwap pool without a wallet. Choose **Draft this swap** or reply “Use that quote” to carry the pair and input amount into an order. Supply the split, recipient, and minimum output. The order uses a fresh quote for review. An exploratory question during drafting leaves the pending terms in the conversation.
 

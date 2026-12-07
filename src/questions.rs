@@ -131,6 +131,25 @@ pub fn question(text: &str) -> Option<Topic> {
     if is_order(&lower) && !bitcoin {
         return None;
     }
+    if crate::market_data::asks_for_market(text) {
+        return Some(
+            if bitcoin
+                && mentions(&[
+                    "defi",
+                    "profit",
+                    "capitalize",
+                    "strategy",
+                    "hedge",
+                    "exposure",
+                    "ganancia",
+                ])
+            {
+                Topic::Bitcoin
+            } else {
+                Topic::MarketReference
+            },
+        );
+    }
     let is_question = lower.contains('?')
         || bitcoin
         || matches!(
