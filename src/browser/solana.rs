@@ -363,6 +363,37 @@ fn quote(state: &mut AppState, ctx: &mut ReducerContext<AppState>) {
     }
 }
 
+pub(super) fn can_review_expired(state: &AppState, entry: &LedgerEntry) -> bool {
+    matches!(entry.status, Status::Expired)
+        && matches!(state.stage, Stage::Draft)
+        && state.solana.account.as_deref() == Some(entry.pending.review.signer.as_str())
+        && !state.solana.connecting
+        && state.solana.draft.is_none()
+        && state.pending_quote.is_none()
+        && state.conversation.is_empty()
+        && state.text.trim().is_empty()
+}
+
+#[fission_reducer(ReviewExpiredSol)]
+pub(super) fn review_expired(
+    state: &mut AppState,
+    signature: String,
+    ctx: &mut ReducerContext<AppState>,
+) {
+    let Some(entry) = state
+        .solana
+        .entries
+        .iter()
+        .find(|entry| entry.pending.signature == signature && can_review_expired(state, entry))
+    else {
+        return;
+    };
+    state.solana.draft = Some(entry.pending.review.intent.clone());
+    state.solana.in_conversation = true;
+    ctx.effects.navigate(tavern::Page::Order.path());
+    quote(state, ctx);
+}
+
 #[fission_reducer(DraftFailed)]
 fn draft_failed(state: &mut AppState, ctx: &mut ReducerContext<AppState>) {
     state.stage = Stage::Draft;

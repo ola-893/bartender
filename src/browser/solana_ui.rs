@@ -1,7 +1,8 @@
 use super::screen::{action, tr, TermLine, DISPLAY_FAMILY};
 use super::solana::{
-    connect, edit, refresh, refresh_balance, requote, sign, ConnectSol, EditSol, LedgerEntry,
-    RefreshSol, RefreshSolBalance, RequoteSol, SignSol,
+    can_review_expired, connect, edit, refresh, refresh_balance, requote, review_expired, sign,
+    ConnectSol, EditSol, LedgerEntry, RefreshSol, RefreshSolBalance, RequoteSol, ReviewExpiredSol,
+    SignSol,
 };
 use super::*;
 use crate::intent::human_units;
@@ -214,10 +215,24 @@ impl SolLedgerRow {
                 .color(theme.colors.text_secondary)
                 .size(theme.typography.font_size_xs),
             Text::new(tr(label)).weight(700).color(theme.colors.heading),
+        ];
+        if can_review_expired(view.state(), &entry) {
+            children.push(action(
+                "sol_requote",
+                &format!("sol-review-expired-{}", entry.pending.signature),
+                ctx.bind(
+                    ReviewExpiredSol(entry.pending.signature.clone()),
+                    reduce!(review_expired),
+                ),
+                false,
+                true,
+            ));
+        }
+        children.extend(widgets![
             TermLine("sol_amount", amount(review.intent.lamports)),
             TermLine("sol_recipient", review.intent.recipient.clone()),
             TermLine("sol_signature", entry.pending.signature.clone()),
-        ];
+        ]);
         if let Some(error) = &entry.submit_error {
             children.push(
                 Text::new(error.clone())
