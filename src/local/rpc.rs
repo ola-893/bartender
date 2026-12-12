@@ -1,5 +1,5 @@
 use base64::{engine::general_purpose::STANDARD, Engine};
-use reqwest::{Client, Url};
+use reqwest::{Client, StatusCode, Url};
 use serde_json::Value;
 use std::time::Duration;
 
@@ -121,18 +121,31 @@ impl ChainRpc {
             .origin
             .join(endpoint)
             .map_err(|error| error.to_string())?;
-        let response = self
-            .client
-            .get(url)
-            .query(params)
-            .send()
-            .await
-            .map_err(|_| {
-                format!(
-                    "Cannot reach Gno RPC at {}. Check the node or BARTENDER_RPC.",
-                    self.origin
-                )
-            })?;
+        let request = |seconds| {
+            self.client
+                .get(url.clone())
+                .query(params)
+                .timeout(Duration::from_secs(seconds))
+                .send()
+        };
+        // All requests here are reads. Give a transient RPC failure one retry
+        // within the previous 12-second request budget.
+        let first = request(5).await;
+        let retry = match &first {
+            Err(error) => error.is_timeout() || error.is_connect(),
+            Ok(response) => matches!(
+                response.status(),
+                StatusCode::BAD_GATEWAY
+                    | StatusCode::SERVICE_UNAVAILABLE
+                    | StatusCode::GATEWAY_TIMEOUT
+            ),
+        };
+        let response = if retry { request(7).await } else { first }.map_err(|_| {
+            format!(
+                "Cannot reach Gno RPC at {}. Check the node or BARTENDER_RPC.",
+                self.origin
+            )
+        })?;
         let status = response.status();
         let mut value: Value = response
             .json()
@@ -149,5 +162,46 @@ impl ChainRpc {
             return Err("Transaction not found.".into());
         }
         Err(format!("Gno RPC rejected the request (HTTP {status})."))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::{extract::State, response::IntoResponse, routing::get, Json, Router};
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+
+    #[tokio::test]
+    async fn retries_a_transient_read_and_checks_the_returned_chain() {
+        let hits = Arc::new(AtomicUsize::new(0));
+        let app = Router::new()
+            .route(
+                "/status",
+                get(|State(hits): State<Arc<AtomicUsize>>| async move {
+                    if hits.fetch_add(1, Ordering::Relaxed) == 0 {
+                        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+                    }
+                    Json(serde_json::json!({ "result": { "node_info": { "network": "onyx-1" } } }))
+                        .into_response()
+                }),
+            )
+            .with_state(hits.clone());
+        let node = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("http://{}", node.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(node, app).await.unwrap() });
+        let rpc = ChainRpc::new(&origin, "onyx-1".into()).unwrap();
+        assert_eq!(rpc.require_chain().await, Ok(()));
+        assert_eq!(hits.load(Ordering::Relaxed), 2);
+        let wrong_chain = ChainRpc::new(&origin, "another-chain".into()).unwrap();
+        assert!(wrong_chain
+            .require_chain()
+            .await
+            .unwrap_err()
+            .contains("wrong chain"));
+        assert_eq!(hits.load(Ordering::Relaxed), 3);
+        server.abort();
     }
 }
