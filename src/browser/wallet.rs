@@ -4,6 +4,7 @@ use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 
 use crate::intent::{valid_address, Terms};
+use crate::workflow::SigningFailure;
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Account {
@@ -74,7 +75,7 @@ async fn account() -> Result<Account, String> {
     })
 }
 
-pub async fn sign(terms: Terms) -> Result<Option<String>, String> {
+pub async fn sign(terms: Terms) -> Result<Option<String>, SigningFailure> {
     sign_message(
         &terms.signer,
         &terms.chain,
@@ -89,17 +90,30 @@ pub async fn sign_message(
     chain: &str,
     expires: u64,
     message: Value,
-) -> Result<Option<String>, String> {
-    let current = account().await?;
+) -> Result<Option<String>, SigningFailure> {
+    let before_submission = SigningFailure::BeforeSubmission;
+    let current = account().await.map_err(|error| {
+        if error == "Adena GetAccount: Adena is Locked." {
+            before_submission(
+                "Unlock the Adena extension in Chrome, then sign again from this review.".into(),
+            )
+        } else {
+            before_submission(error)
+        }
+    })?;
     if current.address != signer || current.chain != chain {
-        return Err("Adena account or network changed after the quote. Switch it back or request a new quote.".into());
+        return Err(before_submission("Adena account or network changed after the quote. Switch it back or request a new quote.".into()));
     }
     if super::now() >= expires {
-        return Err("This review expired. Request a fresh quote.".into());
+        return Err(before_submission(
+            "This review expired. Request a fresh quote.".into(),
+        ));
     }
     let payload = JSON::parse(&message.to_string())
-        .map_err(|_| "The wallet request could not be encoded.")?;
-    let data = call("DoContract", Some(payload)).await?;
+        .map_err(|_| before_submission("The wallet request could not be encoded.".into()))?;
+    let data = call("DoContract", Some(payload))
+        .await
+        .map_err(SigningFailure::SubmissionUnknown)?;
     let hash = data
         .get("hash")
         .or_else(|| data.get("txHash"))

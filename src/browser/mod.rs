@@ -28,7 +28,7 @@ use crate::models::{InferenceRequest, ModelCatalog, ModelSelection};
 use crate::remainder::{
     asks_about_remainder, Disposition, RemainderRequest, RemainderResult, StakeOnlyRequest,
 };
-use crate::workflow::Stage;
+use crate::workflow::{SigningFailure, Stage};
 use conversation::OrderTurn;
 use shell::BartenderScreen;
 use tavern::{LedgerFilter, Read};
@@ -76,11 +76,14 @@ impl GlobalState for AppState {}
 
 macro_rules! job {
     ($vis:vis $job:ident, $ref:ident, $req:ty, $ok:ty) => {
+        job!($vis $job, $ref, $req, $ok, String);
+    };
+    ($vis:vis $job:ident, $ref:ident, $req:ty, $ok:ty, $err:ty) => {
         $vis struct $job;
         impl fission::core::JobSpec for $job {
             type Request = $req;
             type Ok = $ok;
-            type Err = String;
+            type Err = $err;
             const NAME: &'static str = stringify!($job);
         }
         $vis const $ref: fission::core::JobRef<$job> = fission::core::JobRef::new(stringify!($job));
@@ -94,7 +97,13 @@ job!(InterpretDraft, INTERPRET, InferenceRequest, QuoteRequest);
 job!(QuoteSwap, QUOTE, QuoteRequest, Review);
 job!(FindRemainder, REMAINDER, RemainderRequest, RemainderResult);
 job!(QuoteStakeOnly, STAKE_ONLY, StakeOnlyRequest, Review);
-job!(RequestSignature, SIGN, Terms, Option<String>);
+job!(
+    RequestSignature,
+    SIGN,
+    Terms,
+    Option<String>,
+    SigningFailure
+);
 job!(ReadConfirmation, CONFIRM, ConfirmRequest, Option<Receipt>);
 job!(ExportTransaction, EXPORT, Review, ());
 job!(LoadHistory, LOAD_HISTORY, (), Vec<history::Entry>);
@@ -740,12 +749,13 @@ fn wallet_submitted(state: &mut AppState, ctx: &mut ReducerContext<AppState>) {
 
 #[fission_reducer(SignatureFailed)]
 fn signature_failed(state: &mut AppState, ctx: &mut ReducerContext<AppState>) {
-    if let Stage::Signing(review) = &state.stage {
-        state.stage = Stage::Confirming {
-            review: review.clone(),
-            hash: None,
-        };
-        state.error = ctx.input.job_err(SIGN);
+    let failure = ctx.input.job_err(SIGN).unwrap_or_else(|| {
+        SigningFailure::SubmissionUnknown(
+            "Could not determine whether Adena submitted the transaction.".into(),
+        )
+    });
+    if let Some(message) = state.stage.signing_failed(failure) {
+        state.error = Some(message);
     }
 }
 

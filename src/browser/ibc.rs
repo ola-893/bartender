@@ -104,7 +104,8 @@ pub(super) async fn sign(review: TransferReview) -> Result<Option<Entry>, String
         review.review_expires,
         review.wallet_message(),
     )
-    .await?;
+    .await
+    .map_err(crate::workflow::SigningFailure::into_message)?;
     Ok(hash.map(|source_hash| {
         let entry = Entry {
             request: TrackRequest {

@@ -24,6 +24,20 @@ pub enum Stage {
     },
 }
 
+#[derive(Debug, serde::Deserialize, serde::Serialize)]
+pub enum SigningFailure {
+    BeforeSubmission(String),
+    SubmissionUnknown(String),
+}
+
+impl SigningFailure {
+    pub fn into_message(self) -> String {
+        match self {
+            Self::BeforeSubmission(message) | Self::SubmissionUnknown(message) => message,
+        }
+    }
+}
+
 impl Stage {
     pub fn is_review(&self) -> bool {
         matches!(self, Self::Reviewing(_) | Self::ReviewingSolana(_))
@@ -45,5 +59,19 @@ impl Stage {
         let review = review.clone();
         *self = Self::Signing(review.clone());
         Ok(review)
+    }
+
+    pub fn signing_failed(&mut self, failure: SigningFailure) -> Option<String> {
+        let Self::Signing(review) = self else {
+            return None;
+        };
+        *self = match &failure {
+            SigningFailure::BeforeSubmission(_) => Self::Reviewing(review.clone()),
+            SigningFailure::SubmissionUnknown(_) => Self::Confirming {
+                review: review.clone(),
+                hash: None,
+            },
+        };
+        Some(failure.into_message())
     }
 }

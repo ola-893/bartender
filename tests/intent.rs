@@ -1,7 +1,7 @@
 use bartender::intent::{
     units, Draft, InterpretRequest, Market, OrderField, Review, GNS, LOCAL, LOCAL_REALM, WRAPPED,
 };
-use bartender::workflow::Stage;
+use bartender::workflow::{SigningFailure, Stage};
 
 const SIGNER: &str = "g1qqarrvq4jfs6y7ml3dalmcctkqq3suzppxapre";
 const RECIPIENT: &str = "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5";
@@ -107,6 +107,35 @@ fn clarifications_add_only_the_term_the_user_answered() {
     assert_eq!(terms.minimum_output, 24_000_000);
     assert_eq!(terms.split_bps, 2000);
     assert_eq!(terms.recipient, RECIPIENT);
+}
+
+#[test]
+fn wallet_preflight_failure_restores_review_but_uncertain_submission_does_not() {
+    let terms = draft()
+        .resolve(&request(), &market(), 100, "a".repeat(32))
+        .unwrap();
+    let review = Review {
+        terms,
+        estimated_output: 30_000_003,
+        estimated_fee_ugnot: 180_000,
+        gas_wanted: 180_000_000,
+        estimated_storage_ugnot: None,
+    };
+    let mut stage = Stage::Reviewing(review.clone());
+    stage.begin_signing(101).unwrap();
+    let locked = "Unlock the Adena extension.";
+    assert_eq!(
+        stage.signing_failed(SigningFailure::BeforeSubmission(locked.into())),
+        Some(locked.into())
+    );
+    assert!(matches!(&stage, Stage::Reviewing(saved) if saved == &review));
+    assert!(stage.begin_signing(review.terms.expires_at).is_err());
+    stage.begin_signing(102).unwrap();
+    stage.signing_failed(SigningFailure::SubmissionUnknown(
+        "Wallet disconnected".into(),
+    ));
+    assert!(matches!(&stage, Stage::Confirming { review: saved, hash: None } if saved == &review));
+    assert!(stage.begin_signing(103).is_err());
 }
 
 #[test]
