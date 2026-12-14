@@ -107,6 +107,21 @@ fn is_order(text: &str) -> bool {
     )
 }
 
+fn requests_pool_quote(words: &[&str]) -> bool {
+    matches!(request_words(words), ["quote" | "cotiza", ..])
+        || words
+            .iter()
+            .any(|word| matches!(*word, "gnot" | "gns" | "gnoswap" | "pool" | "keg" | "onyx"))
+            && words
+                .iter()
+                .any(|word| matches!(*word, "quote" | "cotización" | "price" | "precio"))
+        || words.contains(&"gnot")
+            && (matches!(words, ["how", "much" | "many", ..])
+                || words
+                    .iter()
+                    .any(|word| matches!(*word, "get" | "receive" | "recibiría" | "worth" | "buy")))
+}
+
 /// Read-only requests take precedence over transaction terms.
 pub fn question(text: &str) -> Option<Topic> {
     let lower = text.trim().to_lowercase();
@@ -114,6 +129,20 @@ pub fn question(text: &str) -> Option<Topic> {
         .split(|c: char| !c.is_alphanumeric())
         .filter(|word| !word.is_empty())
         .collect();
+    if matches!(
+        request_words(&words),
+        ["what", "is", "your", "name"]
+            | ["what", "s", "your", "name"]
+            | ["what", "are", "you", "called"]
+            | ["what", "should", "i", "call", "you"]
+            | ["who", "are", "you"]
+            | ["tell", "me", "your", "name"]
+            | ["cuál", "es", "tu", "nombre"]
+            | ["cómo", "te", "llamas"]
+            | ["quién", "eres"]
+    ) {
+        return Some(Topic::Identity);
+    }
     let mentions = |terms: &[&str]| terms.iter().any(|term| words.contains(term));
     let bitcoin = mentions(&["bitcoin", "btc", "wbtc"]);
     if bitcoin && mentions(&["short", "shorting", "corto"])
@@ -185,9 +214,7 @@ pub fn question(text: &str) -> Option<Topic> {
         Topic::Fees
     } else if mentions(&["stake", "staking", "unstake", "unstaking", "xgns"]) {
         Topic::Staking
-    } else if mentions(&["quote", "cotización", "price", "precio"])
-        || (mentions(&["gnot"]) && mentions(&["get", "receive", "recibiría"]))
-    {
+    } else if requests_pool_quote(&words) {
         Topic::PoolQuote
     } else if mentions(&[
         "supported",
@@ -215,6 +242,7 @@ pub fn question(text: &str) -> Option<Topic> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum QuoteInput {
     Amount(u64),
+    NotRequested,
     UnsupportedPair,
     InvalidAmount,
 }
@@ -224,6 +252,13 @@ pub fn quote_input(text: &str, output: &str) -> QuoteInput {
         .to_lowercase()
         .replace("→", " to ")
         .replace("->", " to ");
+    let tokens: Vec<_> = text
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect();
+    if !requests_pool_quote(&tokens) {
+        return QuoteInput::NotRequested;
+    }
     let output = output.to_lowercase();
     let words: Vec<_> = text
         .split_whitespace()
@@ -384,6 +419,48 @@ mod tests {
         assert_eq!(
             quote_input("Quote 0.0000001 GNOT", "GNS"),
             QuoteInput::InvalidAmount
+        );
+    }
+
+    #[test]
+    fn identity_questions_stay_read_only_even_during_an_order() {
+        for message in [
+            "what is your name ??",
+            "What's your name?",
+            "Who are you?",
+            "Can you tell me your name?",
+            "¿Cómo te llamas?",
+        ] {
+            assert_eq!(
+                route(message, Some(OrderLane::Solana), true),
+                MessageRoute::Explore(Topic::Identity),
+                "{message}"
+            );
+            assert_eq!(quote_input(message, "GNS"), QuoteInput::NotRequested);
+        }
+        assert_eq!(
+            quote_input("How's your day?", "GNS"),
+            QuoteInput::NotRequested
+        );
+        assert_eq!(
+            quote_input("What's the price of coffee?", "GNS"),
+            QuoteInput::NotRequested
+        );
+        assert_eq!(
+            quote_input("Where can I get GNS?", "GNS"),
+            QuoteInput::NotRequested
+        );
+        assert_eq!(
+            quote_input("Keg price", "GNS"),
+            QuoteInput::Amount(1_000_000)
+        );
+        assert_eq!(
+            quote_input("What would 0.1 GNOT get me on Onyx?", "GNS"),
+            QuoteInput::Amount(100_000)
+        );
+        assert_eq!(
+            quote_input("How much GNS for 0.1 GNOT?", "GNS"),
+            QuoteInput::Amount(100_000)
         );
     }
 }

@@ -1,7 +1,7 @@
 use crate::exploration::{Capabilities, ExploreAnswer, ExploreRequest, PoolLookup, Topic};
 use crate::market_data::{asks_for_market, assets, has_window, window};
 use crate::networks::{Asset, Network, NATIVE_NETWORKS};
-use crate::questions::{quote_input, QuoteInput};
+use crate::questions::{question, quote_input, QuoteInput};
 
 use super::{market_data::Kraken, Inference, SwapPack};
 
@@ -41,7 +41,9 @@ pub async fn explore(
     if market_follow_up && reference_assets.is_empty() {
         reference_assets = assets(input.previous_question.as_deref().unwrap_or_default());
     }
-    let (topic, model_unavailable) = if market_follow_up {
+    let (mut topic, model_unavailable) = if question(&input.question) == Some(Topic::Identity) {
+        (Topic::Identity, false)
+    } else if market_follow_up {
         (Topic::MarketReference, false)
     } else if input.topic == Topic::Help {
         match inference
@@ -67,17 +69,20 @@ pub async fn explore(
                 "sui" | "mainnet" | "arbitrum"
             )
         });
-    let pool = if topic == Topic::PoolQuote && incompatible_pool {
-        Some(PoolLookup::Unsupported)
-    } else if topic == Topic::PoolQuote {
-        Some(match quote_input(&input.question, &market.symbol) {
-            QuoteInput::Amount(amount) => match pack.pool_quote(amount).await {
+    let pool = if topic == Topic::PoolQuote {
+        match quote_input(&input.question, &market.symbol) {
+            QuoteInput::NotRequested => {
+                topic = Topic::Help;
+                None
+            }
+            QuoteInput::UnsupportedPair => Some(PoolLookup::Unsupported),
+            _ if incompatible_pool => Some(PoolLookup::Unsupported),
+            QuoteInput::Amount(amount) => Some(match pack.pool_quote(amount).await {
                 Ok(quote) => PoolLookup::Quoted(quote),
                 Err(_) => PoolLookup::Unavailable,
-            },
-            QuoteInput::UnsupportedPair => PoolLookup::Unsupported,
-            QuoteInput::InvalidAmount => PoolLookup::InvalidAmount,
-        })
+            }),
+            QuoteInput::InvalidAmount => Some(PoolLookup::InvalidAmount),
+        }
     } else {
         None
     };

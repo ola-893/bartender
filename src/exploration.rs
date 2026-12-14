@@ -7,6 +7,7 @@ use crate::models::ModelSelection;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Topic {
+    Identity,
     Bitcoin,
     MarketReference,
     ShortBitcoin,

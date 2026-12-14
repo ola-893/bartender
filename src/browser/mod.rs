@@ -467,13 +467,23 @@ fn handle_conversation_move(
                 state.conversation.push(OrderTurn::resolved(message, None));
                 state.stage = review;
                 conversation::show_review(ctx);
-            } else if state.solana.in_conversation && state.solana.draft.is_some() {
-                let message = std::mem::take(&mut state.text);
-                state.conversation.push(OrderTurn::resolved(message, None));
-                if state.solana.account.is_some() {
-                    solana::prepare_order(state, ctx);
+            } else if state.solana.in_conversation {
+                if state.solana.draft.is_some() {
+                    let message = std::mem::take(&mut state.text);
+                    state.conversation.push(OrderTurn::resolved(message, None));
+                    if state.solana.account.is_some() {
+                        solana::prepare_order(state, ctx);
+                    } else {
+                        conversation::show_latest(ctx);
+                    }
                 } else {
-                    conversation::show_latest(ctx);
+                    let key = state
+                        .conversation
+                        .iter()
+                        .rfind(|turn| turn.evidence.is_some())
+                        .and_then(|turn| turn.solana_question)
+                        .map_or("chat_review_needed", conversation::solana_question_key);
+                    conversation::note(state, ctx, key);
                 }
             } else if state.pending_quote.is_some() {
                 let message = std::mem::take(&mut state.text);
@@ -483,11 +493,10 @@ fn handle_conversation_move(
                 } else {
                     conversation::show_latest(ctx);
                 }
-            } else if !state.solana.in_conversation
-                && state
-                    .conversation
-                    .iter()
-                    .any(|turn| turn.evidence.is_some())
+            } else if state
+                .conversation
+                .iter()
+                .any(|turn| turn.evidence.is_some())
             {
                 draft_gno_with_evidence(state, ctx, false, Some(String::new()));
             } else {

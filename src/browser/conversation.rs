@@ -79,6 +79,16 @@ pub(super) fn note(state: &mut AppState, ctx: &mut ReducerContext<AppState>, key
     note_with_evidence(state, ctx, key, None);
 }
 
+pub(super) fn solana_question_key(question: crate::solana::Clarify) -> &'static str {
+    use crate::solana::Clarify::*;
+    match question {
+        Amount => "sol_ask_amount",
+        Recipient => "sol_ask_recipient",
+        Unsupported => "sol_ask_supported",
+        Network => "sol_ask_network",
+    }
+}
+
 pub(super) fn note_with_evidence(
     state: &mut AppState,
     ctx: &mut ReducerContext<AppState>,
@@ -112,16 +122,9 @@ impl From<Conversation> for Widget {
                 .into(),
             );
             if let Some(question) = turn.solana_question {
-                use crate::solana::Clarify::*;
-                let key = match question {
-                    Amount => "sol_ask_amount",
-                    Recipient => "sol_ask_recipient",
-                    Unsupported => "sol_ask_supported",
-                    Network => "sol_ask_network",
-                };
                 children.push(
                     Message {
-                        text: super::screen::translated(view.env(), key),
+                        text: super::screen::translated(view.env(), solana_question_key(question)),
                         user: false,
                         width: conversation.width,
                     }

@@ -41,6 +41,7 @@
   "answer_fees_solana": "Para transferir SOL nativo, Bartender estima la comisión de Devnet cuando indicas el destinatario y conectas la cartera firmante. La comisión aparece en la revisión antes de abrir Phantom.",
   "answer_staking": "GnoSwap te da 1 xGNS por cada GNS que pones en staking. Tu posición sigue expuesta al valor de GNS y, al solicitar el retiro, debes esperar siete días para recuperarlo. El staking de prueba en Bartender requiere un número entero positivo de GNS.",
   "answer_staking_unavailable": "La función de staking de Bartender no está disponible en {network}. Requiere la configuración protegida de GnoSwap en Onyx.",
+  "answer_identity": "Soy Bartender, tu asistente DeFi para redes de prueba.",
   "answer_help": "Puedo explicar las cotizaciones, el deslizamiento, las comisiones y el staking de GnoSwap. También puedo preparar órdenes en la red de prueba para que las revises. ¿Qué quieres explorar?",
   "answer_pool": "El pool de {network} cotiza {input} GNOT de prueba por unos {output} {token}. Es una estimación para este importe. La revisión de la transacción usa una nueva cotización y muestra la comisión de red.",
   "answer_pool_short": "Por {input} GNOT de prueba recibirías unos {output} {token} en {network}.",

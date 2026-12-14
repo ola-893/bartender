@@ -36,7 +36,7 @@ pub(super) fn ask_with_evidence(
         .conversation
         .iter()
         .rev()
-        .find(|turn| turn.explanation.is_some())
+        .find(|turn| matches!(&turn.explanation, Some(Read::Ready(answer)) if answer.topic != Topic::Identity))
         .map(|turn| turn.message.clone());
     let prior_market_window = state
         .conversation
@@ -231,6 +231,7 @@ fn protocol_reply(answer: &ExploreAnswer, env: &Env, market: Option<&Market>) ->
         }
     }
     let key = match answer.topic {
+        Topic::Identity => "answer_identity",
         Topic::MarketReference if !answer.market_references.is_empty() => return None,
         Topic::MarketReference => "market_pick_pair",
         Topic::Bitcoin => {
