@@ -1,4 +1,6 @@
-use crate::exploration::{Capabilities, ExploreAnswer, ExploreRequest, PoolLookup, Topic};
+use crate::exploration::{
+    Capabilities, ExploreAnswer, ExploreRequest, PoolLookup, Topic, PRACTICE_INPUT,
+};
 use crate::market_data::{asks_for_market, assets, has_window, window};
 use crate::networks::{Asset, Network, NATIVE_NETWORKS};
 use crate::questions::{question, quote_input, QuoteInput};
@@ -41,8 +43,17 @@ pub async fn explore(
     if market_follow_up && reference_assets.is_empty() {
         reference_assets = assets(input.previous_question.as_deref().unwrap_or_default());
     }
-    let (mut topic, model_unavailable) = if question(&input.question) == Some(Topic::Identity) {
-        (Topic::Identity, false)
+    let (mut topic, model_unavailable) = if let Some(
+        topic @ (Topic::Identity
+        | Topic::Greeting
+        | Topic::DefiBasics
+        | Topic::Networks
+        | Topic::Strategies
+        | Topic::GettingStarted
+        | Topic::Capabilities),
+    ) = question(&input.question)
+    {
+        (topic, false)
     } else if market_follow_up {
         (Topic::MarketReference, false)
     } else if input.topic == Topic::Help {
@@ -69,8 +80,14 @@ pub async fn explore(
                 "sui" | "mainnet" | "arbitrum"
             )
         });
-    let pool = if topic == Topic::PoolQuote {
-        match quote_input(&input.question, &market.symbol) {
+    let pool = if matches!(topic, Topic::PoolQuote | Topic::PracticeQuote) {
+        let request =
+            if topic == Topic::PracticeQuote && crate::dialogue::accepts_offer(&input.question) {
+                QuoteInput::Amount(PRACTICE_INPUT)
+            } else {
+                quote_input(&input.question, &market.symbol)
+            };
+        match request {
             QuoteInput::NotRequested => {
                 topic = Topic::Help;
                 None

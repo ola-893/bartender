@@ -166,12 +166,21 @@ impl Inference {
             "name": "choose_exploration_topic", "strict": true,
             "schema": {"type":"object","properties":{"topic":{"enum":[
                 "bitcoin","market_reference","short_bitcoin","buy_bitcoin","reduce_exposure","profit",
-                "pool_quote","compare","slippage","fees","staking","token","capabilities","help"
+                "pool_quote","compare","slippage","fees","staking","token","capabilities",
+                "greeting","defi_basics","networks","strategies","getting_started","help"
             ]}},"required":["topic"],"additionalProperties":false}
         });
         let selection: Selection = endpoint.structured_draft(
             &prompt, model, schema,
-            "Classify the user's current question for a read-only testnet DeFi assistant. Use the previous question only to understand a clear follow-up. Choose pool_quote only for a request for an actual quote, capabilities for what is supported, and help when no topic matches. Do not draft any transaction.",
+            concat!(
+                "Classify the current message for a read-only testnet DeFi assistant. ",
+                "Use the previous question only for a clear follow-up. ",
+                "Use greeting for small talk, defi_basics for beginner explanations, ",
+                "networks for where actions run, strategies for types of trading or earning, ",
+                "capabilities for supported actions, and getting_started for a request to try DeFi ",
+                "without choosing a specific order. Use pool_quote only for a request for a quote. ",
+                "Use help when no topic matches. Do not draft a transaction."
+            ),
         ).await?;
         Ok(selection.topic)
     }

@@ -25,6 +25,22 @@ pub enum Correction {
     Recipient(String),
 }
 
+pub fn accepts_offer(text: &str) -> bool {
+    let normalized = text.to_lowercase();
+    let words: Vec<_> = normalized
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect();
+    matches!(
+        words.as_slice(),
+        ["yes" | "sure" | "proceed" | "sí" | "adelante"]
+            | ["yes", "please"]
+            | ["yes", "please", "do"]
+            | ["go", "ahead"]
+            | ["sí", "por", "favor"]
+    )
+}
+
 pub fn correction(text: &str, output: &str, decimals: u32) -> Option<Correction> {
     let text = text.trim().trim_end_matches(['.', '!']);
     let lower = text.to_lowercase();
@@ -226,6 +242,16 @@ pub fn comparison_amounts(text: &str) -> Option<[u64; 2]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_an_unqualified_affirmation_accepts_a_pending_offer() {
+        assert!(accepts_offer("yes please do"));
+        assert!(accepts_offer("Proceed."));
+        assert!(accepts_offer("Sí, por favor."));
+        assert!(!accepts_offer("yes but make it 1"));
+        assert!(!accepts_offer("yes, after I approve"));
+        assert!(!accepts_offer("what can I do?"));
+    }
 
     #[test]
     fn contextual_commands_preserve_exact_amounts() {

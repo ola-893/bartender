@@ -288,6 +288,10 @@ fn prepare(state: &mut AppState, ctx: &mut ReducerContext<AppState>) {
                 Some(crate::solana::Clarify::Amount | crate::solana::Clarify::Recipient)
             )
     });
+    if lane.is_none() && state.paused_review.is_none() && exploration::continue_practice(state, ctx)
+    {
+        return;
+    }
     match route(&state.text, lane, pending) {
         MessageRoute::Explore(topic) => exploration::ask(state, topic, ctx),
         MessageRoute::ChooseQuote => {

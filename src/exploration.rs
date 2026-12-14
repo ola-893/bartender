@@ -4,10 +4,18 @@ use crate::intent::KegQuote;
 use crate::market_data::{MarketGoal, MarketReference, MarketWindow};
 use crate::models::ModelSelection;
 
+pub const PRACTICE_INPUT: u64 = 100_000;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Topic {
+    Greeting,
     Identity,
+    DefiBasics,
+    Networks,
+    Strategies,
+    GettingStarted,
+    PracticeQuote,
     Bitcoin,
     MarketReference,
     ShortBitcoin,

@@ -143,6 +143,16 @@ pub fn question(text: &str) -> Option<Topic> {
     ) {
         return Some(Topic::Identity);
     }
+    if matches!(
+        words.as_slice(),
+        ["hi" | "hey" | "hello" | "hola"]
+            | ["hi" | "hey" | "hello", "how", "are", "you"]
+            | ["how", "are", "you"]
+            | ["hola", "cómo", "estás"]
+            | ["cómo", "estás"]
+    ) {
+        return Some(Topic::Greeting);
+    }
     let mentions = |terms: &[&str]| terms.iter().any(|term| words.contains(term));
     let bitcoin = mentions(&["bitcoin", "btc", "wbtc"]);
     if bitcoin && mentions(&["short", "shorting", "corto"])
@@ -178,6 +188,39 @@ pub fn question(text: &str) -> Option<Topic> {
                 Topic::MarketReference
             },
         );
+    }
+    if lower.contains("new to defi")
+        || lower.contains("new to decentralized finance")
+        || matches!(
+            words.as_slice(),
+            ["what", "is", "defi", ..] | ["how", "does", "defi", "work"] | ["qué", "es", "defi"]
+        )
+    {
+        return Some(Topic::DefiBasics);
+    }
+    if (mentions(&["what", "which", "qué", "cuáles"])
+        && mentions(&["chain", "chains", "network", "networks", "cadenas", "redes"]))
+        || matches!(words.as_slice(), ["where", "does", "this", "run"])
+    {
+        return Some(Topic::Networks);
+    }
+    if lower.contains("yield farming")
+        || lower.contains("liquidity mining")
+        || lower.contains("just swaps")
+    {
+        return Some(Topic::Strategies);
+    }
+    if (lower.contains("to work") && mentions(&["money", "funds", "tokens", "crypto"]))
+        || lower.contains("get started")
+        || lower.contains("por dónde empiezo")
+    {
+        return Some(Topic::GettingStarted);
+    }
+    if (mentions(&["defi", "activities", "actions", "actividades"])
+        && mentions(&["help", "perform", "support", "puedes"]))
+        || matches!(words.as_slice(), ["what", "can", "you", "do"])
+    {
+        return Some(Topic::Capabilities);
     }
     let is_question = lower.contains('?')
         || bitcoin
@@ -331,6 +374,41 @@ pub fn quote_input(text: &str, output: &str) -> QuoteInput {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn beginner_conversation_keeps_distinct_read_only_goals() {
+        for (message, topic) in [
+            ("Hi, how are you ?", Topic::Greeting),
+            ("what is your name...", Topic::Identity),
+            (
+                "I'm new to defi and heard I can put my money to work.",
+                Topic::DefiBasics,
+            ),
+            (
+                "why type of defi activities can you help me perform ??",
+                Topic::Capabilities,
+            ),
+            (
+                "also on what chains will these defi activities be performed ?",
+                Topic::Networks,
+            ),
+            (
+                "so is it trading, yield farming or just swaps ??",
+                Topic::Strategies,
+            ),
+            (
+                "alright help me put my money to work",
+                Topic::GettingStarted,
+            ),
+        ] {
+            assert_eq!(route(message, None, false), MessageRoute::Explore(topic));
+            assert_eq!(quote_input(message, "GNS"), QuoteInput::NotRequested);
+        }
+        assert_eq!(
+            route("Can you send 0.01 devnet SOL?", None, false),
+            MessageRoute::Draft(OrderLane::Solana)
+        );
+    }
 
     #[test]
     fn advisory_questions_do_not_become_orders() {

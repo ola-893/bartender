@@ -1,7 +1,7 @@
 use super::conversation::OrderTurn;
 use super::screen::translated;
 use super::*;
-use crate::exploration::{ExploreAnswer, ExploreRequest, PoolLookup, Topic};
+use crate::exploration::{ExploreAnswer, ExploreRequest, PoolLookup, Topic, PRACTICE_INPUT};
 use crate::intent::{human_units, INPUT_DECIMALS};
 use crate::market_data::{MarketData, MarketGoal, MarketReference, MarketWindow};
 
@@ -9,6 +9,38 @@ job!(pub(super) ReadExploration, EXPLORE, ExploreRequest, ExploreAnswer);
 
 pub(super) fn ask(state: &mut AppState, topic: Topic, ctx: &mut ReducerContext<AppState>) {
     ask_with_evidence(state, topic, ctx, None);
+}
+
+pub(super) fn continue_practice(state: &mut AppState, ctx: &mut ReducerContext<AppState>) -> bool {
+    if !crate::dialogue::accepts_offer(&state.text) {
+        return false;
+    }
+    match last_answer(state) {
+        Some(answer) if answer.topic == Topic::GettingStarted && !answer.solana_context => {
+            ask(state, Topic::PracticeQuote, ctx);
+            true
+        }
+        Some(answer) if answer.topic == Topic::PracticeQuote => draft_practice_swap(state, ctx),
+        _ => false,
+    }
+}
+
+fn last_answer(state: &AppState) -> Option<&ExploreAnswer> {
+    let Some(Read::Ready(answer)) = state.conversation.last()?.explanation.as_ref() else {
+        return None;
+    };
+    Some(answer)
+}
+
+fn draft_practice_swap(state: &mut AppState, ctx: &mut ReducerContext<AppState>) -> bool {
+    let Some((amount, market)) = latest_swap(state).zip(state.market.as_ref()) else {
+        return false;
+    };
+    let input = human_units(amount, INPUT_DECIMALS);
+    let order = format!("Swap {input} test GNOT for {}.", market.symbol);
+    state.selected_input = Some(amount);
+    super::draft_gno_with_evidence(state, ctx, false, Some(order));
+    true
 }
 
 pub(super) fn ask_with_evidence(
@@ -36,7 +68,7 @@ pub(super) fn ask_with_evidence(
         .conversation
         .iter()
         .rev()
-        .find(|turn| matches!(&turn.explanation, Some(Read::Ready(answer)) if answer.topic != Topic::Identity))
+        .find(|turn| matches!(&turn.explanation, Some(Read::Ready(answer)) if !matches!(answer.topic, Topic::Identity | Topic::Greeting)))
         .map(|turn| turn.message.clone());
     let prior_market_window = state
         .conversation
@@ -231,7 +263,27 @@ fn protocol_reply(answer: &ExploreAnswer, env: &Env, market: Option<&Market>) ->
         }
     }
     let key = match answer.topic {
+        Topic::Greeting => "answer_greeting",
         Topic::Identity => "answer_identity",
+        Topic::DefiBasics => "answer_defi_basics",
+        Topic::Networks if caps.sol_transfers => "answer_networks",
+        Topic::Networks => "answer_network_gno",
+        Topic::Strategies => {
+            return Some(format!(
+                "{} {}",
+                translated(env, "answer_strategies"),
+                gno_capabilities(answer, env, &network)
+            ));
+        }
+        Topic::GettingStarted if answer.solana_context => "answer_getting_started_sol",
+        Topic::GettingStarted => {
+            return Some(
+                translated(env, "answer_getting_started")
+                    .replace("{input}", &human_units(PRACTICE_INPUT, INPUT_DECIMALS))
+                    .replace("{network}", &network)
+                    .replace("{token}", &caps.swap_output),
+            );
+        }
         Topic::MarketReference if !answer.market_references.is_empty() => return None,
         Topic::MarketReference => "market_pick_pair",
         Topic::Bitcoin => {
@@ -327,23 +379,26 @@ fn protocol_reply(answer: &ExploreAnswer, env: &Env, market: Option<&Market>) ->
                 translated(env, "chat_choose_comparison")
             ));
         }
-        Topic::PoolQuote => match &answer.pool {
+        Topic::PoolQuote | Topic::PracticeQuote => match &answer.pool {
             Some(PoolLookup::Quoted(quote)) => {
                 let market = market.filter(|market| market.chain == quote.chain)?;
-                return Some(
-                    translated(
-                        env,
-                        if answer.concise {
-                            "answer_pool_short"
-                        } else {
-                            "answer_pool"
-                        },
-                    )
-                    .replace("{input}", &human_units(quote.input, INPUT_DECIMALS))
-                    .replace("{output}", &human_units(quote.output, market.decimals))
-                    .replace("{token}", &caps.swap_output)
-                    .replace("{network}", &network),
-                );
+                let mut reply = translated(
+                    env,
+                    if answer.concise || answer.topic == Topic::PracticeQuote {
+                        "answer_pool_short"
+                    } else {
+                        "answer_pool"
+                    },
+                )
+                .replace("{input}", &human_units(quote.input, INPUT_DECIMALS))
+                .replace("{output}", &human_units(quote.output, market.decimals))
+                .replace("{token}", &caps.swap_output)
+                .replace("{network}", &network);
+                if answer.topic == Topic::PracticeQuote && caps.swap_orders {
+                    reply.push(' ');
+                    reply.push_str(&translated(env, "answer_practice_draft"));
+                }
+                return Some(reply);
             }
             Some(PoolLookup::Unsupported) => "answer_pool_unsupported",
             Some(PoolLookup::InvalidAmount) => "answer_pool_amount",
@@ -420,6 +475,12 @@ pub(super) fn use_quote(
     adjustment: crate::dialogue::Adjustment,
     ctx: &mut ReducerContext<AppState>,
 ) {
+    if adjustment == crate::dialogue::Adjustment::Keep
+        && last_answer(state).is_some_and(|answer| answer.topic == Topic::PracticeQuote)
+        && draft_practice_swap(state, ctx)
+    {
+        return;
+    }
     if let Some(amount) = latest_swap(state) {
         if let Some(input) = adjustment.resolve(amount) {
             super::retire_order(state);
