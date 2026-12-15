@@ -1,8 +1,12 @@
 #[cfg(not(target_arch = "wasm32"))]
+#[path = "bartender/hosting.rs"]
+mod hosting;
+
+#[cfg(not(target_arch = "wasm32"))]
 mod server {
-    use std::net::{Ipv4Addr, SocketAddr};
     use std::path::PathBuf;
 
+    use super::hosting::{start_ollama, Hosting, RequestOrigin};
     use axum::{
         extract::{DefaultBodyLimit, Query, State},
         http::{header, HeaderMap, HeaderValue, StatusCode},
@@ -32,14 +36,19 @@ mod server {
         kraken: Kraken,
         solana: SolanaPack,
         ibc: Option<IbcPack>,
-        origin: String,
+        origin: RequestOrigin,
+        manage_ollama: bool,
     }
 
     pub async fn run() -> anyhow::Result<()> {
-        let port = read("BARTENDER_PORT", "8787").parse()?;
-        let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
-        let listener = tokio::net::TcpListener::bind(address).await?;
-        let origin = format!("http://{}", listener.local_addr()?);
+        let hosting = Hosting::from_env()?;
+        let listener = tokio::net::TcpListener::bind(hosting.address).await?;
+        let address = listener.local_addr()?;
+        let origin = match hosting.public_origin {
+            Some(origin) => origin,
+            None => RequestOrigin::parse(&format!("http://127.0.0.1:{}", address.port()))?,
+        };
+        let mut ollama = hosting.manage_ollama.then(start_ollama).transpose()?;
         let app = App {
             inference: Inference::from_env(
                 &read("BARTENDER_MODEL_URL", "http://127.0.0.1:11434/v1"),
@@ -50,9 +59,11 @@ mod server {
             solana: SolanaPack::from_env()?,
             ibc: IbcPack::from_env()?,
             origin,
+            manage_ollama: hosting.manage_ollama,
         };
         let directory = PathBuf::from(read("BARTENDER_WEB_DIR", "platforms/web"));
         let router = Router::new()
+            .route("/healthz", get(health))
             .route("/api/market", get(market))
             .route("/api/models", get(models))
             .route("/api/keg", get(keg))
@@ -81,10 +92,25 @@ mod server {
                 header::CACHE_CONTROL,
                 HeaderValue::from_static("no-cache"),
             ))
-            .with_state(app.clone());
-        println!("Bartender is listening on {}", app.origin);
-        axum::serve(listener, router).await?;
+            .with_state(app);
+        println!("Bartender is listening on {address}");
+        let http = axum::serve(listener, router);
+        if let Some(ollama) = &mut ollama {
+            tokio::select! {
+                result = http => result?,
+                result = ollama.wait() => anyhow::bail!("Bundled Ollama exited with {}", result?),
+            }
+        } else {
+            http.await?;
+        }
         Ok(())
+    }
+
+    async fn health(State(app): State<App>) -> StatusCode {
+        if app.manage_ollama && !app.inference.default_model_ready().await {
+            return StatusCode::SERVICE_UNAVAILABLE;
+        }
+        StatusCode::OK
     }
 
     fn read(name: &str, default: &str) -> String {
@@ -353,12 +379,7 @@ mod server {
     }
 
     fn same_host(app: &App, headers: &HeaderMap, write: bool) -> Result<(), StatusCode> {
-        let host = headers.get("host").and_then(|value| value.to_str().ok());
-        let origin = headers.get("origin").and_then(|value| value.to_str().ok());
-        if host != app.origin.strip_prefix("http://") || (write && origin != Some(&app.origin)) {
-            return Err(StatusCode::FORBIDDEN);
-        }
-        Ok(())
+        app.origin.allows(headers, write)
     }
 }
 

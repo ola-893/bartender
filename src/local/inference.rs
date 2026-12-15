@@ -60,6 +60,13 @@ struct CompatibleModel {
 }
 
 impl Inference {
+    pub async fn default_model_ready(&self) -> bool {
+        self.local
+            .local_models()
+            .await
+            .is_some_and(|models| models.contains(&self.default_model))
+    }
+
     pub fn from_env(base: &str, model: String) -> anyhow::Result<Self> {
         let local = Endpoint::new(base, None)?;
         anyhow::ensure!(

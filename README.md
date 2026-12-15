@@ -45,6 +45,33 @@ and the relayer. See the [devnet proof and setup](docs/ibc-devnet-proof.md)
 for the restart, voucher credit, and refund transactions. The public
 `onyx-1` ↔ `atomone-testnet-1` route awaits deployment and registration.
 
+## Deploy the Web demo
+
+The Docker image serves the Web build and Rust API on one origin. It includes
+Ollama with `qwen2.5:1.5b` and the official `gnokey` binary for unsigned
+Onyx staking simulations. The hosted model runs inside the container on loopback
+and needs no API key. Adena and Phantom handle signing in the visitor’s browser.
+
+```sh
+docker build -t bartender .
+docker run --rm -p 127.0.0.1:8787:8787 bartender
+```
+
+Open [Bartender](http://127.0.0.1:8787) when
+[the health check](http://127.0.0.1:8787/healthz) returns HTTP 200.
+For Railway, deploy the repository using the root Dockerfile, generate an HTTPS
+service domain, and configure `/healthz` as the health-check path. Give the
+CPU-based model at least 2 GB of RAM. The server honors Railway’s `PORT` and
+`RAILWAY_PUBLIC_DOMAIN`. On another platform, set `BARTENDER_PUBLIC_ORIGIN` to
+the public HTTPS origin so API requests can verify the browser’s origin.
+Route public traffic to Bartender’s HTTP port only.
+
+The image points to the existing intent and staking guard realms on `onyx-1`
+and to Solana Devnet. It uses the official Onyx RPC, which provides the
+transaction index needed for staking receipts. The controlled AtomOne bridge
+route is opt-in and its public counterpart remains pending. Chalkboard
+history is stored in each browser for the URL it used.
+
 ## Try the complete flow locally
 
 You need Rust and its WASM target, `wasm-pack`, and [Ollama](https://ollama.com/). The local chain and CLI signing examples also use the Gno v1.8.1 `gnodev` and `gnokey` binaries from the [official release](https://github.com/gnolang/gno/releases/tag/v1.8.1). To use Adena on the public testnet, follow [Reproduce on Onyx](#reproduce-on-onyx) after starting Ollama.

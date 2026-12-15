@@ -1,0 +1,9 @@
+.git
+target
+platforms/web/pkg
+platforms/*/build
+.local-wallet
+gnoland-data
+.env
+.env.*
+*.signed.json
