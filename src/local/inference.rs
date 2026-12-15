@@ -10,8 +10,8 @@ use std::time::Duration;
 
 #[derive(Clone)]
 pub struct Inference {
-    local: Endpoint,
-    default_model: String,
+    local: Option<Endpoint>,
+    default: ModelSelection,
     cloud: Option<Cloud>,
 }
 
@@ -60,19 +60,24 @@ struct CompatibleModel {
 }
 
 impl Inference {
+    pub fn uses_local_default(&self) -> bool {
+        self.default.source == ModelSource::Local
+    }
+
     pub async fn default_model_ready(&self) -> bool {
-        self.local
-            .local_models()
+        self.local_models()
             .await
-            .is_some_and(|models| models.contains(&self.default_model))
+            .is_some_and(|models| models.contains(&self.default.id))
+    }
+
+    async fn local_models(&self) -> Option<Vec<String>> {
+        self.local.as_ref()?.local_models().await
     }
 
     pub fn from_env(base: &str, model: String) -> anyhow::Result<Self> {
-        let local = Endpoint::new(base, None)?;
-        anyhow::ensure!(
-            valid_local_id(&model),
-            "Set BARTENDER_MODEL to an installed local model"
-        );
+        let cloud_model = std::env::var("BARTENDER_CLOUD_MODEL")
+            .ok()
+            .filter(|id| !id.is_empty());
         let cloud = match (
             std::env::var("BARTENDER_CLOUD_MODEL_URL").ok(),
             std::env::var("BARTENDER_CLOUD_API_KEY").ok(),
@@ -92,7 +97,8 @@ impl Inference {
                         models.dedup();
                         Ok(models)
                     })
-                    .transpose()?;
+                    .transpose()?
+                    .or_else(|| cloud_model.clone().map(|id| vec![id]));
                 Some(Cloud {
                     endpoint: Endpoint::new(&url, Some(key))?,
                     configured_models,
@@ -100,15 +106,48 @@ impl Inference {
             }
             _ => None,
         };
+        if let Some(id) = cloud_model {
+            anyhow::ensure!(
+                valid_id(&id),
+                "Set BARTENDER_CLOUD_MODEL to a valid model ID"
+            );
+            let cloud = cloud.ok_or_else(|| {
+                anyhow::anyhow!(
+                "Set BARTENDER_CLOUD_MODEL_URL and BARTENDER_CLOUD_API_KEY to start in cloud mode"
+            )
+            })?;
+            anyhow::ensure!(
+                cloud
+                    .configured_models
+                    .as_ref()
+                    .is_some_and(|models| models.contains(&id)),
+                "BARTENDER_CLOUD_MODELS must include BARTENDER_CLOUD_MODEL"
+            );
+            return Ok(Self {
+                local: None,
+                default: ModelSelection {
+                    source: ModelSource::Cloud,
+                    id,
+                },
+                cloud: Some(cloud),
+            });
+        }
+        anyhow::ensure!(
+            valid_local_id(&model),
+            "Set BARTENDER_MODEL to an installed local model"
+        );
         Ok(Self {
-            local,
-            default_model: model,
+            local: Some(Endpoint::new(base, None)?),
+            default: ModelSelection {
+                source: ModelSource::Local,
+                id: model,
+            },
             cloud,
         })
     }
 
     pub async fn catalog(&self) -> ModelCatalog {
-        let (local, cloud) = tokio::join!(self.local.local_models(), async {
+        let (local, cloud) = tokio::join!(self.local_models(), async {
             match &self.cloud {
                 Some(cloud) => cloud.models().await.unwrap_or_default(),
                 None => Vec::new(),
@@ -117,10 +156,7 @@ impl Inference {
         let local = local.unwrap_or_default();
         let cloud = cloud.into_iter().filter(|id| !local.contains(id)).collect();
         ModelCatalog {
-            default: ModelSelection {
-                source: ModelSource::Local,
-                id: self.default_model.clone(),
-            },
+            default: self.default.clone(),
             local,
             cloud,
         }
@@ -266,7 +302,8 @@ impl Inference {
         &'a self,
         model: Option<&'a ModelSelection>,
     ) -> Result<(&'a Endpoint, &'a str), String> {
-        if let Some(selection) = model.filter(|model| model.source == ModelSource::Cloud) {
+        let selection = model.unwrap_or(&self.default);
+        if selection.source == ModelSource::Cloud {
             let cloud = self
                 .cloud
                 .as_ref()
@@ -281,20 +318,24 @@ impl Inference {
             }
             return Ok((&cloud.endpoint, &selection.id));
         }
-        let id = model.map_or(self.default_model.as_str(), |model| &model.id);
+        let local = self
+            .local
+            .as_ref()
+            .ok_or("Local inference is disabled on this server. Choose a cloud model.")?;
+        let id = selection.id.as_str();
         if !valid_local_id(id) {
             return Err("Choose an installed local model from the model menu.".into());
         }
-        match self.local.local_models().await {
+        match local.local_models().await {
             Some(models) if !models.iter().any(|available| available == id) => {
                 return Err(format!("Local model {id} is not installed or is cloud-backed. Choose an installed local model or run ollama pull {id} for a local model."));
             }
-            None if id != self.default_model => {
+            None if id != self.default.id => {
                 return Err("The local runner’s model list is unavailable. Start the runner and refresh the list.".into());
             }
             _ => {}
         }
-        Ok((&self.local, id))
+        Ok((local, id))
     }
 }
 
@@ -537,8 +578,11 @@ mod tests {
         };
         let mut inference = Inference {
             cloud: None,
-            local: local.clone(),
-            default_model: "local-test".into(),
+            local: Some(local.clone()),
+            default: ModelSelection {
+                source: ModelSource::Local,
+                id: "local-test".into(),
+            },
         };
         assert!(inference
             .interpret("Barter 1 GNOT", Some(&cloud_selection))
@@ -572,6 +616,18 @@ mod tests {
             .interpret("Barter 1 GNOT", Some(&cloud_selection))
             .await
             .unwrap();
+        assert_eq!(draft.input_amount.as_deref(), Some("1"));
+        let local_selection = inference.default.clone();
+        inference.default = cloud_selection.clone();
+        inference.local = None;
+        let catalog = inference.catalog().await;
+        assert_eq!(catalog.default, cloud_selection);
+        assert!(catalog.local.is_empty());
+        assert!(inference
+            .select_model(Some(&local_selection))
+            .await
+            .is_err());
+        let draft = inference.interpret("Barter 1 GNOT", None).await.unwrap();
         assert_eq!(draft.input_amount.as_deref(), Some("1"));
         server.abort();
     }

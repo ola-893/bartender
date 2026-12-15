@@ -5,3 +5,4 @@ platforms/web/pkg/
 gnoland-data/
 
 .local-wallet/
+/.env

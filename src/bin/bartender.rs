@@ -48,18 +48,20 @@ mod server {
             Some(origin) => origin,
             None => RequestOrigin::parse(&format!("http://127.0.0.1:{}", address.port()))?,
         };
-        let mut ollama = hosting.manage_ollama.then(start_ollama).transpose()?;
+        let inference = Inference::from_env(
+            &read("BARTENDER_MODEL_URL", "http://127.0.0.1:11434/v1"),
+            read("BARTENDER_MODEL", "qwen2.5:1.5b"),
+        )?;
+        let manage_ollama = hosting.manage_ollama && inference.uses_local_default();
+        let mut ollama = manage_ollama.then(start_ollama).transpose()?;
         let app = App {
-            inference: Inference::from_env(
-                &read("BARTENDER_MODEL_URL", "http://127.0.0.1:11434/v1"),
-                read("BARTENDER_MODEL", "qwen2.5:1.5b"),
-            )?,
+            inference,
             pack: SwapPack::from_env()?,
             kraken: Kraken::new()?,
             solana: SolanaPack::from_env()?,
             ibc: IbcPack::from_env()?,
             origin,
-            manage_ollama: hosting.manage_ollama,
+            manage_ollama,
         };
         let directory = PathBuf::from(read("BARTENDER_WEB_DIR", "platforms/web"));
         let router = Router::new()

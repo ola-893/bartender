@@ -24,16 +24,11 @@ RUN cargo build --locked --release --bin bartender \
 
 FROM ollama/ollama:0.40.22@sha256:d7edb5650ebf7affccf385e66c64dd65c73bb4d49b8d56f9d1250f5873ffcc06 AS ollama
 
-FROM ubuntu:24.04
+FROM ubuntu:24.04 AS runtime
 ARG TARGETARCH
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl libopenblas0 libstdc++6 \
+    && apt-get install -y --no-install-recommends ca-certificates curl \
     && rm -rf /var/lib/apt/lists/*
-COPY --from=ollama /usr/bin/ollama /usr/bin/ollama
-# Keep the CPU runner and its libraries without CUDA, Vulkan or JetPack payloads.
-RUN --mount=type=bind,from=ollama,source=/usr/lib/ollama,target=/tmp/ollama-lib \
-    mkdir -p /usr/lib/ollama \
-    && find /tmp/ollama-lib -mindepth 1 -maxdepth 1 ! -type d -exec cp -P '{}' /usr/lib/ollama/ ';'
 RUN curl -fsSL --retry 3 "https://github.com/gnolang/gno/releases/download/v1.8.1/gnokey_linux_${TARGETARCH}" -o /usr/local/bin/gnokey \
     && case "$TARGETARCH" in \
         amd64) digest=196938766ca6123404c415a40537cce455af0715c8b54f15445866ea95e035f6 ;; \
@@ -44,6 +39,27 @@ RUN curl -fsSL --retry 3 "https://github.com/gnolang/gno/releases/download/v1.8.
     && chmod 0755 /usr/local/bin/gnokey
 
 RUN useradd --create-home --system bartender
+WORKDIR /app
+COPY --from=build /src/target/release/bartender /usr/local/bin/bartender
+COPY --from=build /src/platforms/web platforms/web
+COPY --from=build /src/assets assets
+ENV BARTENDER_BIND=0.0.0.0 \
+    BARTENDER_CHAIN=onyx-1 \
+    BARTENDER_REALM=gno.land/r/g140slt64r9dwj8v847czzwevp6qnnsulyjscwj2/intent \
+    BARTENDER_STAKE_REALM=gno.land/r/g1xmueyddxamdlfkhjhdrjlh3g88lfdk8nk740pc/stake_guard
+EXPOSE 8787
+HEALTHCHECK CMD curl -fsS --max-time 3 "http://127.0.0.1:${BARTENDER_PORT:-${PORT:-8787}}/healthz" || exit 1
+ENTRYPOINT ["bartender"]
+
+FROM runtime AS local
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libopenblas0 libstdc++6 \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=ollama /usr/bin/ollama /usr/bin/ollama
+# Keep the CPU runner and its libraries without CUDA, Vulkan or JetPack payloads.
+RUN --mount=type=bind,from=ollama,source=/usr/lib/ollama,target=/tmp/ollama-lib \
+    mkdir -p /usr/lib/ollama \
+    && find /tmp/ollama-lib -mindepth 1 -maxdepth 1 ! -type d -exec cp -P '{}' /usr/lib/ollama/ ';'
 USER bartender
 ENV OLLAMA_HOST=127.0.0.1:11434 \
     OLLAMA_MODELS=/home/bartender/models \
@@ -51,7 +67,8 @@ ENV OLLAMA_HOST=127.0.0.1:11434 \
     OLLAMA_NUM_PARALLEL=1 \
     OLLAMA_MAX_QUEUE=8 \
     OLLAMA_CONTEXT_LENGTH=4096 \
-    BARTENDER_MODEL=qwen2.5:1.5b
+    BARTENDER_MODEL=qwen2.5:1.5b \
+    BARTENDER_MANAGE_OLLAMA=1
 RUN set -eu; \
     ollama serve & pid=$!; \
     trap 'kill "$pid" 2>/dev/null || true' EXIT; \
@@ -61,15 +78,6 @@ RUN set -eu; \
     done; \
     ollama pull "$BARTENDER_MODEL"
 
-WORKDIR /app
-COPY --from=build /src/target/release/bartender /usr/local/bin/bartender
-COPY --from=build /src/platforms/web platforms/web
-COPY --from=build /src/assets assets
-ENV BARTENDER_BIND=0.0.0.0 \
-    BARTENDER_MANAGE_OLLAMA=1 \
-    BARTENDER_CHAIN=onyx-1 \
-    BARTENDER_REALM=gno.land/r/g140slt64r9dwj8v847czzwevp6qnnsulyjscwj2/intent \
-    BARTENDER_STAKE_REALM=gno.land/r/g1xmueyddxamdlfkhjhdrjlh3g88lfdk8nk740pc/stake_guard
-EXPOSE 8787
-HEALTHCHECK CMD curl -fsS --max-time 3 "http://127.0.0.1:${BARTENDER_PORT:-${PORT:-8787}}/healthz" || exit 1
-ENTRYPOINT ["bartender"]
+FROM runtime AS hosted
+USER bartender
+ENV BARTENDER_CLOUD_MODEL=qwen-plus

@@ -47,24 +47,28 @@ for the restart, voucher credit, and refund transactions. The public
 
 ## Deploy the Web demo
 
-The Docker image serves the Web build and Rust API on one origin. It includes
-Ollama with `qwen2.5:1.5b` and the official `gnokey` binary for unsigned
-Onyx staking simulations. The hosted model runs inside the container on loopback
-and needs no API key. Adena and Phantom handle signing in the visitor’s browser.
+The default Docker image serves the Web build and Rust API on one origin and
+uses the Qwen API. It includes the official `gnokey` binary for unsigned Onyx
+staking simulations. Adena and Phantom handle signing in the visitor’s browser.
 
 ```sh
 docker build -t bartender .
-docker run --rm -p 127.0.0.1:8787:8787 bartender
+docker run --rm --env-file .env -p 127.0.0.1:8787:8787 bartender
 ```
 
 Open [Bartender](http://127.0.0.1:8787) when
 [the health check](http://127.0.0.1:8787/healthz) returns HTTP 200.
-For Railway, deploy the repository using the root Dockerfile, generate an HTTPS
-service domain, and configure `/healthz` as the health-check path. Give the
-CPU-based model at least 2 GB of RAM. The server honors Railway’s `PORT` and
-`RAILWAY_PUBLIC_DOMAIN`. On another platform, set `BARTENDER_PUBLIC_ORIGIN` to
-the public HTTPS origin so API requests can verify the browser’s origin.
-Route public traffic to Bartender’s HTTP port only.
+Set `BARTENDER_CLOUD_MODEL_URL` to the OpenAI-compatible endpoint for the key’s
+region and `BARTENDER_CLOUD_API_KEY` to the key. The hosted image defaults to
+`BARTENDER_CLOUD_MODEL=qwen-plus`. For Railway, set the key as a sealed service
+variable, deploy the root Dockerfile, generate an HTTPS service domain, and set
+the health-check path to `/healthz`. The server honors Railway’s `PORT` and
+`RAILWAY_PUBLIC_DOMAIN`. On other hosts, set `BARTENDER_PUBLIC_ORIGIN` to the
+public HTTPS origin.
+
+For a keyless Docker run with bundled Ollama, build the `local` target with
+`docker build --target local -t bartender-local .` and run it with
+`docker run --rm -p 127.0.0.1:8787:8787 bartender-local`. Give it at least 2 GB of RAM.
 
 The image points to the existing intent and staking guard realms on `onyx-1`
 and to Solana Devnet. It uses the official Onyx RPC, which provides the
@@ -91,9 +95,10 @@ For optional cloud inference, set the following environment variables on the Bar
 | --- | --- |
 | `BARTENDER_CLOUD_MODEL_URL` | HTTPS base URL of an OpenAI-compatible provider, such as `https://api.openai.com/v1` |
 | `BARTENDER_CLOUD_API_KEY` | A server-side API key for that provider |
-| `BARTENDER_CLOUD_MODELS` | Optional comma-separated IDs to limit the list to models that support JSON-schema chat responses. Leave it unset to discover models from the provider’s `/models` endpoint. |
+| `BARTENDER_CLOUD_MODEL` | Optional. Starts the server in cloud-only mode and sets its default model. |
+| `BARTENDER_CLOUD_MODELS` | Optional comma-separated IDs of models that support JSON-schema chat responses. In cloud-only mode it defaults to the selected model. With Ollama enabled and no list configured, the server discovers models from the provider’s `/models` endpoint. |
 
-The composer lists models by name. When the same model ID is available from both runners, the picker uses the local one. If you choose a model from the configured cloud provider, the server sends your order text, including follow-ups and any typed addresses, to that provider. The server keeps the key out of the browser and each browser session starts with the local default.
+The composer lists models by name. When the same model ID is available from both runners, the picker uses the local one. For cloud inference, the server sends your order text, including follow-ups and any typed addresses, to the configured provider. The server keeps the key out of the browser. Each browser session starts with the server’s configured default.
 
 Each **Send** passes the current order and its follow-ups to the selected model for structured intent extraction. You can start before connecting a wallet. If a term is missing, Bartender asks for it in the same conversation. For example, when asked for the minimum output, reply with `0.4` to set a 0.4 GNS minimum on Onyx.
 
