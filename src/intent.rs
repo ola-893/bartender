@@ -385,6 +385,7 @@ fn trailing_amount(text: &str, amount: u64, decimals: u32) -> bool {
 fn explicit_minimum(text: &str, amount: u64, decimals: u32) -> bool {
     [
         "at least",
+        "minimum output is",
         "minimum output",
         "minimum return",
         "minimum",

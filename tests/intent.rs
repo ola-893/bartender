@@ -86,6 +86,9 @@ fn clarifications_add_only_the_term_the_user_answered() {
     draft.recipient = Some(RECIPIENT.into());
     let problem = draft.check(&request.text, &market).unwrap_err();
     assert_eq!(problem.field, Some(OrderField::MinimumOutput));
+    draft.minimum_output = Some("24".into());
+    let order_with_minimum = format!("{}\nMinimum output is 24 Token X.", request.text);
+    assert!(draft.check(&order_with_minimum, &market).is_ok());
     assert_eq!(OrderField::Recipient.reply_evidence("24", &market), "24");
     assert_eq!(
         OrderField::MinimumOutput.reply_evidence("0.1 GNOT", &market),
@@ -93,7 +96,6 @@ fn clarifications_add_only_the_term_the_user_answered() {
     );
     let answer = OrderField::MinimumOutput.reply_evidence("24", &market);
     request.text.push_str(&format!("\n{answer}"));
-    draft.minimum_output = Some("24".into());
     assert!(draft.check(&request.text, &market).is_ok());
     assert!(draft
         .clone()
