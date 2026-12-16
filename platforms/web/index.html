@@ -36,10 +36,31 @@
       canvas:focus, canvas:focus-visible {
         outline: none;
       }
+      #bartender-startup {
+        position: fixed;
+        inset: 0;
+        z-index: 2;
+        display: grid;
+        place-content: center;
+        padding: 1.5rem;
+        text-align: center;
+        font: 1rem/1.5 system-ui, sans-serif;
+        color: #fff;
+        background: #000;
+        pointer-events: none;
+      }
+      #bartender-reload {
+        color: #efbb5c;
+        pointer-events: auto;
+      }
     </style>
   </head>
   <body>
     <main id="fission-web-mount" aria-label="Bartender"></main>
+    <div id="bartender-startup">
+      <p id="bartender-startup-message" role="status">Loading Bartender…</p>
+      <a id="bartender-reload" href="" hidden>Reload Bartender</a>
+    </div>
     <script type="module" src="/bootstrap.mjs"></script>
   </body>
 </html>
