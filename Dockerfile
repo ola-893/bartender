@@ -20,7 +20,8 @@ COPY i18n i18n
 COPY platforms/web platforms/web
 COPY assets assets
 RUN cargo build --locked --release --bin bartender \
-    && wasm-pack build --release --no-opt --target web --out-dir platforms/web/pkg
+    && wasm-pack build --release --no-opt --target web --out-dir platforms/web/pkg \
+    && gzip -k -9 platforms/web/pkg/bartender_bg.wasm
 
 FROM ollama/ollama:0.40.22@sha256:d7edb5650ebf7affccf385e66c64dd65c73bb4d49b8d56f9d1250f5873ffcc06 AS ollama
 

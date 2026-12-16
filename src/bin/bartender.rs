@@ -89,7 +89,7 @@ mod server {
             .route("/api/ibc/track", post(ibc_track))
             .layer(DefaultBodyLimit::max(16_384))
             .nest_service("/assets", ServeDir::new("assets"))
-            .fallback_service(ServeDir::new(directory))
+            .fallback_service(ServeDir::new(directory).precompressed_gzip())
             .layer(SetResponseHeaderLayer::if_not_present(
                 header::CACHE_CONTROL,
                 HeaderValue::from_static("no-cache"),
