@@ -235,6 +235,7 @@ pub fn resolve(turns: &[String], model: ModelDraft) -> InterpretedSol {
     let explicit = turns.iter().rev().find_map(|turn| {
         let recipients: Vec<_> = words(turn).filter(|word| address(word).is_ok()).collect();
         match recipients.as_slice() {
+            [] if names_destination(turn) => Some(None),
             [] => None,
             [literal] => Some(Some(*literal)),
             _ => Some(None),
@@ -254,6 +255,33 @@ pub fn resolve(turns: &[String], model: ModelDraft) -> InterpretedSol {
         lamports,
         recipient: recipient.into(),
     })
+}
+
+fn names_destination(turn: &str) -> bool {
+    // An explicit destination without a valid key supersedes older recipients.
+    if corrects_destination(turn) {
+        return true;
+    }
+    let lower = turn.to_ascii_lowercase();
+    let mut tokens = words(&lower).skip_while(|word| *word == "please");
+    matches!(tokens.next(), Some("send" | "transfer" | "pay")) && tokens.any(|word| word == "to")
+}
+
+pub(crate) fn corrects_destination(turn: &str) -> bool {
+    let lower = turn.trim().to_ascii_lowercase();
+    let tokens: Vec<_> = words(&lower).collect();
+    let tokens = tokens.strip_prefix(&["please"]).unwrap_or(&tokens);
+    matches!(
+        tokens,
+        [
+            "change" | "set" | "update",
+            "the",
+            "recipient" | "destination",
+            ..
+        ] | ["change" | "set" | "update", "recipient" | "destination", ..]
+            | ["send" | "transfer", "it", "to", ..]
+    ) || lower.starts_with("recipient:")
+        || lower.starts_with("destination:")
 }
 
 fn amount_evidence(turn: &str) -> Option<Option<u64>> {

@@ -43,6 +43,37 @@ fn amount_is_exact_and_recipient_must_come_from_the_conversation() {
 }
 
 #[test]
+fn invalid_destination_correction_never_reuses_an_older_recipient() {
+    let first = format!("Send 0.01 devnet SOL to {RECIPIENT}.");
+    for correction in [
+        "Change the recipient to definitely-not-a-solana-address.",
+        "Recipient: invalid address",
+        "Send 0.02 devnet SOL to this address.",
+    ] {
+        let amount = if correction.contains("0.02") {
+            "0.02"
+        } else {
+            "0.01"
+        };
+        let mut turns = vec![first.clone(), correction.into()];
+        assert!(matches!(
+            resolve(&turns, draft(Some(amount), Some(RECIPIENT))),
+            InterpretedSol::Clarify(Clarify::Recipient)
+        ));
+        turns.push(RECIPIENT.into());
+        assert!(matches!(
+            resolve(&turns, draft(Some(amount), None)),
+            InterpretedSol::Send(order) if order.recipient == RECIPIENT
+        ));
+    }
+    let turns = [first, "0.02".into()];
+    assert!(matches!(
+        resolve(&turns, draft(Some("0.02"), Some(RECIPIENT))),
+        InterpretedSol::Send(order) if order.lamports == 20_000_000 && order.recipient == RECIPIENT
+    ));
+}
+
+#[test]
 fn wrong_network_and_ambiguous_amount_are_clarified() {
     let mainnet = vec![format!("Send 0.01 mainnet SOL to {RECIPIENT}")];
     assert!(matches!(

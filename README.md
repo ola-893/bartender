@@ -320,6 +320,6 @@ cargo test --locked --test settlement signed_batch_executes_and_rolls_back_on_ch
 cargo test --locked --test settlement onyx_quotes_verified_route -- --ignored --nocapture
 ```
 
-Set `GNODEV` and `GNOKEY` if the binaries are outside `PATH`. The signed settlement test creates its own disposable wallet and loopback node. It checks exact payouts and remainder, caller and allowance checks, minimum output, expiry, duplicate execution, and rollback after the first split payment. The live quote check uses public Onyx RPC and has no wallet side effects.
+Set `GNODEV` and `GNOKEY` if the binaries are outside `PATH`. If you downloaded the standalone `gnodev` binary, also set `GNOROOT` to the matching Gno v1.8.1 source directory containing `gnovm/stdlibs`. The signed settlement test creates its own disposable wallet and loopback node. It checks exact payouts and remainder, caller and allowance checks, minimum output, expiry, duplicate execution, and rollback after the first split payment. The live quote check uses public Onyx RPC and has no wallet side effects.
 
 See [architecture and verification](docs/architecture.md) for the Worka trace, execution details, and public testnet qualification status.

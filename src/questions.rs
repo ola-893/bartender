@@ -30,6 +30,9 @@ pub fn route(text: &str, active: Option<OrderLane>, pending: bool) -> MessageRou
     ) {
         return MessageRoute::ChooseQuote;
     }
+    if active == Some(OrderLane::Solana) && crate::solana::corrects_destination(text) {
+        return MessageRoute::Draft(OrderLane::Solana);
+    }
     if pending {
         if let Some(lane) = active {
             let (value, _) = lower.split_once(' ').unwrap_or((&lower, ""));
@@ -442,6 +445,14 @@ mod tests {
 
     #[test]
     fn exploration_does_not_consume_a_pending_clarification() {
+        assert_eq!(
+            route(
+                "Change the recipient to definitely-not-a-solana-address.",
+                Some(OrderLane::Solana),
+                false
+            ),
+            MessageRoute::Draft(OrderLane::Solana)
+        );
         assert_eq!(
             route("Short BTC on Gno", Some(OrderLane::Gno), true),
             MessageRoute::Explore(Topic::ShortBitcoin)
